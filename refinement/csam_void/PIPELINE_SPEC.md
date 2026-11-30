@@ -87,7 +87,7 @@ python refinement/csam_void/run.py --manifest /data/refinement.csv --config refi
 - 기존 저장소 AD export에 한하여 S0/ROI용 pred_mask 파일이 없으면 기존 normalized map > 0.5 (strict >)로 복원. raw만 있으면 AD threshold.json의 pixel_threshold/min/max를 이용해 기존 `normalize_scores`와 동일 복원(동일 범위일 때 > threshold → 1, == → 0.5, < → 0); 재현 테스트 필수. `scores.csv.prediction`은 image label이므로 pixel mask로 사용 금지.
 - 기존 AD export는 val/test만 제공한다. S10/S12/S13/S14의 train map 및 S14 synthetic map은 별도 export/provider가 필요하다. train map을 val/test로 대체하거나 GT를 blur해 실제 AD map이라고 속이지 않는다. S11은 image-only라 train AD map 불필요.
 - adapter는 기존 manifest와 split_audit/scores를 ID와 실제 image path로 교차 확인하고 경로가 옮겨졌다면 명시적인 root mapping을 사용한다. 행 순서나 stem만으로 조인하지 않는다. 기존 AD 코드를 수정하지 않고 adapter/provider를 새 과제 안에 둔다.
-- 외부 팀의 디렉터리 구조는 §3.3에 확인된 형태로 지원한다. proc PNG의 score/mask 의미 및 encoding은 미확정이다. 이미 생성된 map을 쓰는 offline 경로가 기본이다.
+- 외부 팀의 디렉터리 구조는 §3.3에 확인된 형태로 지원한다. proc PNG는 사용자가 anomaly-map heatmap이라고 설명했다. 다만 grayscale score 저장인지 컬러 시각화인지, LUT/normalization/threshold/geometry는 미확정이다. 이미 생성된 map을 쓰는 offline 경로가 기본이다.
 
 ### 3.3 현재 실데이터 폴더 구조 (우선 지원할 입력 방식)
 
@@ -102,7 +102,7 @@ python refinement/csam_void/run.py --manifest /data/refinement.csv --config refi
           chip_X188_Y204.png                 # original
         results_<ad-model>/
           images/target/proc/
-            chip_X188_Y204.png               # AD output PNG
+            chip_X188_Y204.png               # AD anomaly-map heatmap PNG
         review/masks/
           chip_X188_Y204.png                 # GT mask for reviewed abnormal chip
 ```
@@ -113,17 +113,19 @@ python refinement/csam_void/run.py --manifest /data/refinement.csv --config refi
 - 원본 `target/chip_X*_Y*.png`을 canonical sample 목록으로 삼는다. 동일 <lot>/<wafer>/<group> 하위의 선택된 results 폴더 및 review/masks에서 **동일 파일명**으로 매칭한다. 키는 (lot, wafer, group, chip filename), sample_id는 이 키의 안정적이고 충돌 없는 안전 문자열/hash. chip 파일명만으로 전체 root에서 조인하지 않는다. 동일 좌표가 다른 wafer/lot에 반복될 수 있다. 모델명이 다른 결과 폴더는 한 실행에 섞지 않는다.
 - 정상/불량 GT를 발견한 목록으로만 샘플을 선정하지 말고 original 전체를 탐색한다. AD 미존재, GT orphan, AD orphan, shape mismatch, 중복, 손상 파일, 빈 mask, review 폴더 누락, 선택 결과 폴더 누락은 유형별로 audit.csv에 기록한다. AD 결과 미존재를 all-zero map이나 정상 판정으로 바꾸지 않는다. strict/partial 규칙에 따라 명시적으로 차단/제외하며 평가 대상 수를 표시한다.
 
-**AD output PNG 해석 (현재 미확정)**
+**AD heatmap PNG 해석 및 fallback**
 
-`proc`의 PNG는 경로상 AD 결과라는 점만 확인되었다. 연속형 anomaly score, binary pred mask, 색상 heatmap/overlay 또는 다른 processed image인지는 아직 확인되지 않았다. 파일 확장자, 채널 수, 유일값 개수만으로 의미를 단정하지 않는다.
+`proc`의 PNG는 사용자가 설명한 chip별 anomaly-map heatmap이다. 실제 파일과 생성 코드를 보지 않았으므로 단일 채널 score PNG인지, RGB colormap 렌더링인지, 원본과 합성된 overlay인지 및 score range/threshold는 미확정이다. 파일 확장자, 채널 수, 유일값 개수만으로 의미를 단정하지 않는다. Raw/normalized NPY 우선, 명시 encoding의 score PNG 차선, 아래 검증된 LUT proxy는 최후 대안으로 지원한다.
 
 | 명시된 output kind | 입력 처리 |
 |---|---|
 | score_png | 단일 채널 uint8/uint16 등 명시 encoding을 사용. 원래 score와의 mapping, dtype/range, polarity, normalization 및 AD threshold를 기록하고 float32로 변환. 단순 /255 또는 /65535는 해당 encoding이 확인된 경우만 적용. 양자화된 PNG를 lossless raw float map이라고 부르지 않는다. |
 | binary_mask | 명시된 foreground 값/encoding에 따라 bool pred_mask로 로드. S0~S5 등 mask ROI 기반 방법 지원. 연속형 score가 필요한 방법은 별도 map 없으면 blocked; binary prior ablation은 별도 variant로 명시. |
-| visualization / unknown | JET/RGB heatmap, overlay, panel 또는 의미 미확정 PNG는 정량 anomaly map으로 변환하지 않는다. AD 담당자로부터 raw/normalized score 또는 pred_mask export 요청. |
+| heatmap_lut | 순수 컬러 heatmap이고 생성 LUT, 색상 순서, score→LUT index mapping 및 geometry가 명시된 경우에만 opt-in 근사 score 복원. LUT 최근접 색상 대응, 색상 거리/동률 audit, 복원 가능한 해상도와 양자화 오차 기록. raw score와 구분한 proxy 실험. |
+| visualization / unknown | LUT/normalization 미확인 컬러 heatmap, overlay, panel 등은 정량 anomaly map으로 변환하지 않는다. AD 담당자로부터 raw/normalized score 또는 pred_mask export 요청. |
 
-- `--ad-output-kind score_png|binary_mask|visualization`, score/mask encoding, `--ad-threshold`(값/스케일/비교연산 명시) 또는 calibration 파일, 별도 score/pred_mask 상대 경로 template을 config로 지원한다. `proc`에 두 종류가 모두 있다고 가정하지 않는다.
+- `--ad-output-kind score_png|binary_mask|heatmap_lut|visualization`, score/mask encoding, `--ad-threshold`(값/스케일/비교연산 명시) 또는 calibration 파일, 별도 score/pred_mask 상대 경로 template을 config로 지원한다. `proc`에 두 종류가 모두 있다고 가정하지 않는다.
+- LUT proxy는 RGB/BGR 순서를 명시하고 생성 colormap 전체 table을 사용한다. 원본 LUT와 일치하지 않는 색상, 비단사 LUT로 인한 모호한 index, overlay/legend/panel, interpolation으로 혼합된 색상을 검출하여 audit하고 허용 오차 밖이면 차단한다. 이미지별 자동 min-max가 적용된 heatmap은 이미지 간 score가 비교 가능하지 않으므로 전역 score threshold 및 calibration 실험의 기본 입력으로 사용 금지; 해당 proxy 연구는 별도 결과로만 취급한다. 원본 AD score가 있을 때는 proxy 오차 및 mask 일치도를 검증한다. heatmap을 grayscale로 단순 변환하거나 RGB의 R 채널을 score로 간주하지 않는다.
 - AD threshold 또는 명시 pred_mask가 없으면 S0 및 ROI baseline은 blocked. Validation에서 새 threshold를 fit하는 경우 기존 AD baseline이 아니라 별도 proxy로 기록한다. S6/S7/S8/S9/S10/S12/S13/S14/S15 등 각 방법의 실제 continuous map 필요 여부를 registry에 명시한다. S11은 original-only. 모든 방법을 무조건 실행 가능하다고 주장하지 않는다.
 - 원본/AD/GT는 native H×W 일치 필수. 불일치 시 확인된 geometry metadata가 있어야 복원한다. GT와 binary mask는 nearest, continuous map은 bilinear; 이미지 방향/transpose 추정 금지.
 
@@ -140,7 +142,7 @@ Windows 예시 (실제 경로/모델명/threshold는 내부 환경에서 지정;
 python refinement/csam_void/run.py --data-root "D:/data" --ad-model "MODEL_NAME" --ad-output-kind score_png --split-file "D:/metadata/splits.csv" --config refinement/csam_void/configs/default.yaml --methods all --protocol pooled --out "D:/results/refine01" --preflight-only
 ```
 
-preflight가 성공하고 필요한 checkpoint/provider까지 준비되면 `--preflight-only`를 제거하여 실행한다. Root adapter의 dry run 및 fixture 테스트에 동일 chip filename의 다른 wafer, 다중 AD model, missing GT의 unknown/confirmed-normal 분기, missing AD, orphan, 8/16-bit score/mask, 잘못된 PNG kind, Windows 경로 및 split leakage를 포함한다.
+위 명령은 score PNG encoding이 확인된 경우의 예시이며 현재 proc에 적용할 수 있다는 의미가 아니다. 컬러 heatmap으로 확인되면 LUT 및 normalization metadata를 확보해 heatmap_lut 모드를 명시적으로 선택하거나 raw score export를 요청한다. preflight가 성공하고 필요한 checkpoint/provider까지 준비되면 `--preflight-only`를 제거하여 실행한다. Root adapter의 dry run 및 fixture 테스트에 동일 chip filename의 다른 wafer, 다중 AD model, missing GT의 unknown/confirmed-normal 분기, missing AD, orphan, 8/16-bit score/mask, 잘못된 PNG kind, LUT exact/inexact/tie 및 overlay rejection, per-image normalization 검출/제한, Windows 경로 및 split leakage를 포함한다.
 
 ## 4. Split 및 공통 처리
 
@@ -246,7 +248,7 @@ S14 합성: 1px/tiny/large 불규칙 밝은 결함, contrast/PSF blur/배경 변
 ## 10. 실데이터 실행 전 확보할 사항 (사용자/AD 담당자)
 
 - 기존 ROI + Hysteresis 원본 코드/설정 및 적용 대상 score, connectivity, 비교 연산.
-- §3.3 root 구조는 확인됨. proc PNG의 의미/encoding, 별도 score/pred_mask 경로, review 완료 범위(마스크 없는 칩이 정상인지), group 폴더 의미/설비 mapping, lot split, GT 수량과 크기 분포 및 정밀 mask 품질은 추가 확인 필요.
+- §3.3 root 구조 및 proc PNG가 chip별 anomaly-map heatmap이라는 사용자 설명은 확인됨. 실제 PNG encoding/LUT/normalization/threshold, 별도 score/pred_mask 경로, review 완료 범위(마스크 없는 칩이 정상인지), group 폴더 의미/설비 mapping, lot split, GT 수량과 크기 분포 및 정밀 mask 품질은 추가 확인 필요.
 - Frozen AD 모델 버전 및 fold별 train/val/test anomaly map, pred mask 또는 calibration, 좌표 복원 방식. train export 및 합성 이미지 추론 provider/checkpoint 접근 여부.
 - SAM checkpoint/사용 허가 및 실행 환경(CPU/GPU, 오프라인 여부), 목표 FP budget/최소 recall/허용 latency.
 - 미확인 항목은 config placeholder 및 명시적 blocked 이유로 관리한다. 사용자에게 확인하기 전 사내 경로나 데이터 수치를 임의로 생성하지 않는다.
