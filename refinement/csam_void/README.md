@@ -1,5 +1,7 @@
 # CSAM Void Segmentation Refinement
 
+**구현 시작점 (Codex):** [PIPELINE_SPEC.md](PIPELINE_SPEC.md) — S0–S15 통합 실행, 데이터/AD adapter, 알고리즘별 구현 계약, 평가·리포트, 테스트 및 완료 기준. 이 README는 연구 요약이며 구현은 상세 명세를 따른다.
+
 ## 1. 연구 목표
 
 기존 Anomaly Detection(AD) 모델을 변경하지 않고, 원본 grayscale 이미지와 AD anomaly map을 결합하여 void의 위치·형태·면적을 픽셀 단위로 정밀하게 추출하는 독립적인 refinement module을 개발한다.
