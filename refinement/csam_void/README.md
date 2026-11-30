@@ -13,24 +13,30 @@
 
 ## 2. 연구 계획
 
-| ID | 방법 | 검증 목적 |
-|---|---|---|
-| S0 | AD pred mask | AD 단독 기준 |
-| S1 | ROI + Hysteresis | 기존 baseline 재현 |
-| S2 | Expanded ROI + Hysteresis | ROI 경계 밖 결함 복원 |
-| S3 | Local Contrast + Adaptive Hysteresis | 배경 밝기 변화 대응 |
-| S4 | Multi-scale White Top-hat | 작은 밝은 void 강조 |
-| S5 | LoG/DoG + Seeded Region Growing | 작은 blob 검출 및 영역 확장 |
-| S6 | Guided Filter + Threshold | 원본 구조 기반 map 보정 |
-| S7 | Seeded Random Walker | seed 기반 정밀 분할 |
-| S8 | Graph Cut | 픽셀 evidence 및 공간 관계 결합 |
-| S9 | Soft Prior Feature Fusion | hard ROI의 recall 상한 완화 |
-| S10 | Pixel-wise LightGBM | 소량 GT 기반 비선형 feature fusion |
-| S11 | Image-only CNN | anomaly map의 기여도 검증용 대조군 |
-| S12 | Image + Anomaly Map CNN | 학습형 refinement |
-| S13 | S12 + Local Features | contrast/top-hat/LoG 기여도 검증 |
-| S14 | Synthetic Pretraining + Real Fine-tuning | 실제 GT 부족 대응 |
-| S15 | SAM Prompt Refinement | Foundation model 비교 (후순위) |
+| ID | 방법 | 카테고리 | 학습 방식 | 실제 계산 입력 | AD map의 역할 | 검증 목적 |
+|---|---|---|---|---|---|---|
+| S0 | AD pred mask | Baseline | Training-free | A 또는 기존 pred mask | 직접 이진화 / 기존 mask 사용 | AD 단독 기준 |
+| S1 | ROI + Hysteresis | Baseline / Image Processing | Training-free | I의 pixel intensity | Hard ROI 지정만 | 기존 baseline 재현 |
+| S2 | Expanded ROI + Hysteresis | Baseline / Image Processing | Training-free | I의 pixel intensity | 확장 ROI 지정만 | ROI 경계 밖 결함 복원 |
+| S3 | Local Contrast + Adaptive Hysteresis | Image Processing | Training-free | I의 local median/MAD contrast Z | Hard/expanded ROI 지정만 | 배경 밝기 변화 대응 |
+| S4 | Multi-scale White Top-hat | Image Processing | Training-free | I의 multi-scale morphology response T | Hard ROI 지정만 | 작은 밝은 void 강조 |
+| S5 | LoG/DoG + Seeded Region Growing | Image Processing | Training-free | I의 blob response L 및 local contrast | Hard ROI 지정만 | 작은 blob 검출 및 영역 확장 |
+| S6 | Guided Filter + Threshold | Spatial Refinement / Filtering | Training-free | A (filter 대상), I (guide) | Score map 자체를 보정 | 원본 구조 기반 map 보정 |
+| S7 | Seeded Random Walker | Spatial Refinement / Graph | Training-free | A와 I의 contrast로 seed 생성, I로 edge weight 계산 | Foreground/background seed; ROI 선택 | Seed 기반 정밀 분할 |
+| S8 | Graph Cut | Spatial Refinement / Graph Optimization | Training-free | A + I 기반 unary evidence, I의 인접 pixel 차이 | Unary evidence; seed/ROI 선택 | 픽셀 evidence 및 공간 관계 결합 |
+| S9 | Soft Prior Feature Fusion | Feature Fusion | Training-free | A + Z(I) + T(I) + L(I) | 연속 score를 soft prior로 가중합 | Hard ROI의 recall 상한 완화 |
+| S10 | Pixel-wise LightGBM | ML / Feature Fusion | Supervised ML | I, A, Z, T, L 및 local statistics | Pixel-wise classifier feature | 소량 GT 기반 비선형 feature fusion |
+| S11 | Image-only CNN | DL / Control | Supervised DL | I | 사용하지 않음 | Anomaly map 기여도 대조군 |
+| S12 | Image + Anomaly Map CNN | DL | Supervised DL | I + A (2 channels) | CNN 입력 channel | 학습형 refinement |
+| S13 | S12 + Local Features | DL / Feature Fusion | Supervised DL | I + A + Z + T + L (기본 5 channels) | CNN 입력 channel | Handcrafted feature 기여도 검증 |
+| S14 | Synthetic Pretraining + Real Fine-tuning | DL / Synthetic Supervision | Synthetic + real supervised DL | 합성/실제 I + A (S12 또는 S13 feature) | Frozen AD로 합성 map 생성 및 CNN 입력 | 실제 GT 부족 대응 |
+| S15 | SAM Prompt Refinement | DL / Foundation Model | Pretrained inference | I (SAM 이미지 입력), A/ROI (prompt 생성) | Box/point/mask prompt 생성 | Foundation model 비교 (후순위) |
+
+**표기:** I = 원본 grayscale pixel intensity, A = 연속 anomaly score(현재 color heatmap에서는 검증된 LUT proxy), Z = local contrast, T = white top-hat, L = LoG/DoG response. Training-free는 refinement 모델을 학습하지 않는다는 의미이며 validation threshold/parameter 탐색은 포함될 수 있다.
+
+**입력의 역할 구분:** S1–S5는 원본 영상에서 실제 segmentation evidence를 계산하고 AD는 ROI만 지정한다. S6는 A 자체를 원본 I로 보정한다. S7–S10 및 S12–S14는 두 정보를 직접 결합하며 S11은 원본 단독 대조군, S15는 AD 결과를 prompt로 사용한다. S0는 기존 AD 결과만 사용한다. 현재 heatmap에서 복원한 A는 raw AD score와 구분하고 exact baseline과 proxy baseline을 분리한다.
+
+**추가 입력 ablation (후속 연구, 기본 S0–S15와 별도):** S3–S5에서 I 대신 A에 동일한 local contrast/top-hat/LoG 연산을 적용하는 variant(S3-A/S4-A/S5-A)를 비교한다. 기존 I 기반 방법은 각각 S3-I/S4-I/S5-I로 구분한다. S5-A는 seed와 region-growing evidence 모두 A 기반으로 설정하고 mixed variant는 별도 기록한다. S6-A는 A 자체를 guide로 사용하고 S6-I는 원본 I를 guide로 사용하는 기본 방법이다. 같은 ROI/split 및 동등한 validation 탐색 조건에서 입력의 기여도를 검증한다. 이 ablation은 신규 제안이며 기존 16개 필수 실험 ID를 변경하지 않는다.
 
 **실행 우선순위:** S0–S2 → S3–S5/S9 → S6–S8 → S10–S13 → S14–S15. GT 확보 상황에 따라 학습형 실험의 순서를 조정한다.
 
