@@ -6,7 +6,7 @@
 
 기존 PyTorch 환경이 맞으면 재사용한다. CUDA는 로컬 driver에 맞는 공식 PyTorch wheel을 먼저 설치한다. 예: 기존 NAGL 환경의 torch 2.7.1 / torchvision 0.22.1 조합. 이후 저장소 루트에서:
 
-    python -m pip install -r models/csam_void/requirements.txt
+    python -m pip install -r anomaly-detection/csam_void/requirements.txt
 
 ### Pretrained Weight 사전 다운로드 (폐쇄망 / 오프라인 실행)
 
@@ -24,7 +24,7 @@
 폐쇄망 전체 실험 실행 예시:
 
 ```powershell
-python models/csam_void/run.py --manifest D:/csam_data/manifest.csv --out D:/csam_results/run01 --protocol both --padim-weights D:/pretrained_weights/resnet18_a1_0-d63eafa0.pth
+python anomaly-detection/csam_void/run.py --manifest D:/csam_data/manifest.csv --out D:/csam_results/run01 --protocol both --padim-weights D:/pretrained_weights/resnet18_a1_0-d63eafa0.pth
 ```
 
 인터넷 사용이 가능한 환경에서만 `--padim-weights`를 생략해 공식 가중치를 자동 다운로드하도록 할 수 있다. 모델 파일, 사내 데이터, 학습 결과는 GitHub에 커밋하지 않는다.
@@ -48,7 +48,7 @@ python models/csam_void/run.py --manifest D:/csam_data/manifest.csv --out D:/csa
 
 ## 3. 한 줄 실행
 
-    python models/csam_void/run.py --manifest D:/csam_data/manifest.csv --out D:/csam_results/run01 --protocol both
+    python anomaly-detection/csam_void/run.py --manifest D:/csam_data/manifest.csv --out D:/csam_results/run01 --protocol both
 
 기본 30 epochs, batch 8, seed 42, validation image recall 0.95, 1px 및 2–4px 연결 성분 hit recall 각각 0.90. --protocol both는 pooled 및 설비별 holdout 전체를 실행한다. holdout은 해당 설비를 train/val에서 제외하고 해당 설비 test만 평가한다. 평가 불가능한 fold는 이유와 함께 skip. --protocol pooled만 사용하면 빠른 비교 가능. 출력 폴더는 새 경로여야 한다. --experiments로 일부 단계만 선택 가능. --device cpu 또는 cuda 지정 가능. --epochs, --batch, --recall, --region-recall, --seed 조절 가능.
 
@@ -75,9 +75,9 @@ Exp0 및 P0–P5의 기본은 기존 프로젝트와 같은 원본 H/W 각각 4�
 
 ## 5. 로컬 검증
 
-    python -m unittest discover -s models/csam_void -p test_run.py
-    python models/csam_void/make_demo.py --out D:/csam_demo
-    python models/csam_void/run.py --manifest D:/csam_demo/manifest.csv --out D:/csam_demo_results --epochs 2 --min-steps 2 --padim-size 64 --padim-dim 16 --protocol pooled
+    python -m unittest discover -s anomaly-detection/csam_void -p test_run.py
+    python anomaly-detection/csam_void/make_demo.py --out D:/csam_demo
+    python anomaly-detection/csam_void/run.py --manifest D:/csam_demo/manifest.csv --out D:/csam_demo_results --epochs 2 --min-steps 2 --padim-size 64 --padim-dim 16 --protocol pooled
 
 합성 데모는 연결/출력 확인 용도이며 실제 성능 근거가 아니다. Exp7은 2 epoch smoke에서 skip될 수 있다. 일부 단계 실패/skip 시 나머지 실험을 계속하며 종료 코드 2 및 error.txt/보고서에 이유를 남긴다.
 
@@ -111,7 +111,7 @@ CI: `.github/workflows/csam-void-smoke.yml`은 CPU 합성 데이터에서 pooled
 
 기존 완료 결과에서 재학습 없이 통합 보고서 생성 (Python 표준 라이브러리만 사용):
 
-    python models/csam_void/build_report.py --root D:/csam_results/run01
+    python anomaly-detection/csam_void/build_report.py --root D:/csam_results/run01
 
 기존 출력 루트의 index.json, 각 완료 protocol의 results.json 및 selected.json, config.json(선택 기준·목표 표시)이 필요하다. 기존 하위 report.html이 없어도 성능 수치는 생성된다. 결과 JSON이 누락되면 해당 protocol에 missing 안내를 표시한다. 기존 index.html 및 루트 summary.csv는 새 버전으로 교체된다. 3-panel 이미지와 개별 scores.csv는 HTML에 내장하지 않으므로 필요할 때만 원래 하위 폴더를 함께 복사한다. 설비명과 성능 수치도 사내 보안 정책에 따라 취급한다.
 
@@ -121,7 +121,7 @@ CI: `.github/workflows/csam-void-smoke.yml`은 CPU 합성 데이터에서 pooled
 
 별도 진입점으로 P0–P5를 순서대로 실행한다. 공식 timm `resnet18.a1_in1k` 가중치를 반드시 로컬로 지정한다. 각 실험은 동일한 초기 가중치, seed, manifest split, 원본 H/W 각각 4배 확대(패딩 없음), feature layer1/2, 192개 중 40개 channel 선택 및 Gaussian fit 설정을 사용한다. 이전 실험의 weight를 이어받지 않는다.
 
-    python models/csam_void/run_padim.py --manifest D:/csam_data/manifest.csv --out D:/csam_results/padim01 --protocol both --padim-weights D:/pretrained_weights/resnet18_a1_0-d63eafa0.pth
+    python anomaly-detection/csam_void/run_padim.py --manifest D:/csam_data/manifest.csv --out D:/csam_results/padim01 --protocol both --padim-weights D:/pretrained_weights/resnet18_a1_0-d63eafa0.pth
 
 | 실험 | Backbone 학습 | 데이터 |
 |---|---|---|
@@ -159,7 +159,7 @@ Test map이 메모리에 있을 때 `comparison_stats.json`을 각 모델 폴더
 
 기존 **이 버전에서 실행한** 결과는 학습 없이 재생성할 수 있다:
 
-    python models/csam_void/build_comparison_report.py --root D:/csam_results/padim01
+    python anomaly-detection/csam_void/build_comparison_report.py --root D:/csam_results/padim01
 
 대표 사례 수를 변경하려면 `--examples-per-category 3`을 지정한다(0–10). 이전 버전에서 생성한 결과 중 `comparison_stats.json`이 없는 경우 정확한 region/pixel 비교는 지원하지 않으며, 같은 test set의 inference를 다시 수행해 통계를 확보해야 한다. 3-panel을 역변환하여 수치를 추정하지 않는다.
 

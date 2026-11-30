@@ -201,9 +201,9 @@ Backbone 학습 진단용 `weight_max_abs_change`가 0보다 크고 P2/P4/P5의 
 저장소 루트에서 PowerShell 예시 (경로는 가상):
 
 ```powershell
-python -m pip install -r models/csam_void/requirements.txt
+python -m pip install -r anomaly-detection/csam_void/requirements.txt
 python -m pip check
-python models/csam_void/run_padim.py --manifest D:/csam_data/manifest.csv --out D:/csam_results/padim01 --protocol both --padim-weights D:/pretrained_weights/resnet18_a1_0-d63eafa0.pth
+python anomaly-detection/csam_void/run_padim.py --manifest D:/csam_data/manifest.csv --out D:/csam_results/padim01 --protocol both --padim-weights D:/pretrained_weights/resnet18_a1_0-d63eafa0.pth
 ```
 
 실행 중 기본 콘솔은 tqdm으로 현재 실험, backbone epoch/batch/loss, Gaussian fit·validation·test·시각화 저장의 진행률과 ETA를 보여준다. 최종 지표와 validation-selected 모델만 요약하며 상세 정보는 `run.log`에 남는다. 터미널에서 progress bar가 나타나지 않으면 `--progress on`, 상세 로그도 보려면 `--verbose`, 바 없이 텍스트만 보려면 `--progress off`를 사용한다.
@@ -211,7 +211,7 @@ python models/csam_void/run_padim.py --manifest D:/csam_data/manifest.csv --out 
 `--protocol pooled`만 지정하면 pooled 평가만 실행한다. 초기 확인용으로 `--epochs 2`를 지정할 수 있고 일부 실험은 아래와 같이 선택한다. 항상 새로운 출력 경로를 사용한다.
 
 ```powershell
-python models/csam_void/run_padim.py --manifest D:/csam_data/manifest.csv --out D:/csam_results/padim02 --protocol pooled --padim-weights D:/pretrained_weights/resnet18_a1_0-d63eafa0.pth --experiments p0_pretrained p3_consistency p4_consistency_mixstyle
+python anomaly-detection/csam_void/run_padim.py --manifest D:/csam_data/manifest.csv --out D:/csam_results/padim02 --protocol pooled --padim-weights D:/pretrained_weights/resnet18_a1_0-d63eafa0.pth --experiments p0_pretrained p3_consistency p4_consistency_mixstyle
 ```
 
 | 출력 | 어디에 활용하는가? |
@@ -239,7 +239,7 @@ python models/csam_void/run_padim.py --manifest D:/csam_data/manifest.csv --out 
 정성 사례는 개선, 기존 void 유실, 새 void 검출, 과검출 악화를 자동 분류하여 P0/후보의 같은 이미지 3-panel을 함께 보여준다. 실제 이미지가 내장되므로 사내에서만 취급한다. 기존 개선 보고서를 다시 생성할 때:
 
 ```powershell
-python models/csam_void/build_comparison_report.py --root D:/csam_results/padim01
+python anomaly-detection/csam_void/build_comparison_report.py --root D:/csam_results/padim01
 ```
 
 정확한 보고서를 다시 만들려면 이번 버전이 실행 중 저장하는 `comparison_stats.json`이 필요하다. 구버전 3-panel만으로는 native GT 영역 비교를 복원할 수 없으므로 해당 경우 N/A로 표시된다.
@@ -247,7 +247,7 @@ python models/csam_void/build_comparison_report.py --root D:/csam_results/padim0
 기존 결과에 대해 보고서만 갱신하려면 학습 없이 다음을 실행한다.
 
 ```powershell
-python models/csam_void/build_report.py --root D:/csam_results/padim01
+python anomaly-detection/csam_void/build_report.py --root D:/csam_results/padim01
 ```
 
 기존 JSON에 기록된 수치만 읽기 때문에 옛 결과에 없는 metric을 새로 계산하지는 않는다. 사내 image, checkpoint, mask, 설비 식별자, 실제 결과는 공개 GitHub에 올리지 않는다.

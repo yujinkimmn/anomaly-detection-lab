@@ -10,4 +10,4 @@
 #SBATCH --error=logs/err_%j.txt       # Standard error
 # Compatibility launcher. Resolve against the repository working directory under Slurm.
 if [[ -n "${SLURM_SUBMIT_DIR:-}" ]]; then root="$SLURM_SUBMIT_DIR"; else root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; fi
-exec bash "$root/models/subspacead/scripts/ev_ablation.sh" "$@"
+exec bash "$root/anomaly-detection/subspacead/scripts/ev_ablation.sh" "$@"

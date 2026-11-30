@@ -9,14 +9,14 @@
 ```powershell
 conda create -n nagl python=3.11 -y
 conda activate nagl
-python -m pip install -r models/nagl/requirements-cu128.txt
-python experiments/nagl/make_demo.py --out datasets/nagl_demo
-python models/nagl/run.py check --manifest datasets/nagl_demo/manifest.csv --by-equipment
-python models/nagl/run.py train --manifest datasets/nagl_demo/manifest.csv --by-equipment --epochs 2 --out results/nagl_demo
-python models/nagl/run.py eval --manifest datasets/nagl_demo/manifest.csv --checkpoint results/nagl_demo/best.pt --out results/nagl_demo/test
+python -m pip install -r anomaly-detection/nagl/requirements-cu128.txt
+python anomaly-detection/experiments/nagl/make_demo.py --out datasets/nagl_demo
+python anomaly-detection/nagl/run.py check --manifest datasets/nagl_demo/manifest.csv --by-equipment
+python anomaly-detection/nagl/run.py train --manifest datasets/nagl_demo/manifest.csv --by-equipment --epochs 2 --out results/nagl_demo
+python anomaly-detection/nagl/run.py eval --manifest datasets/nagl_demo/manifest.csv --checkpoint results/nagl_demo/best.pt --out results/nagl_demo/test
 ```
 
-CPU에서는 torch==2.7.1과 torchvision==0.22.1을 PyTorch CPU index로 설치한 뒤 `pip install -r models/nagl/requirements.txt`를 실행합니다.
+CPU에서는 torch==2.7.1과 torchvision==0.22.1을 PyTorch CPU index로 설치한 뒤 `pip install -r anomaly-detection/nagl/requirements.txt`를 실행합니다.
 
 ## 실데이터 준비
 

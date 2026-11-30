@@ -1,6 +1,6 @@
 # SubspaceAD: Training-Free Few-Shot Anomaly Detection via Subspace Modeling (CVPR2026)
 
-저장소 루트에서 `cd models/subspacead` 후 아래 명령을 실행하세요. 데이터·결과 상대 경로는 실행 위치를 기준으로 합니다. [GPU 설치 안내](WORKSPACE_SETUP.md) · [MVTec bottle 실험](EXPERIMENT_BOTTLE.md)
+저장소 루트에서 `cd anomaly-detection/subspacead` 후 아래 명령을 실행하세요. 데이터·결과 상대 경로는 실행 위치를 기준으로 합니다. [GPU 설치 안내](WORKSPACE_SETUP.md) · [MVTec bottle 실험](EXPERIMENT_BOTTLE.md)
 
 
 <p align="center">

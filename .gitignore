@@ -230,7 +230,7 @@ __marimo__/
 .streamlit/secrets.toml
 
 # SubspaceAD working directories
-/models/subspacead/datasets/
-/models/subspacead/results/
-/models/subspacead/logs/
-/models/subspacead/checkpoints/
+/anomaly-detection/subspacead/datasets/
+/anomaly-detection/subspacead/results/
+/anomaly-detection/subspacead/logs/
+/anomaly-detection/subspacead/checkpoints/

@@ -13,7 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: models/subspacead
+        working-directory: anomaly-detection/subspacead
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
