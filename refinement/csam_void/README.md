@@ -84,7 +84,7 @@ S1의 ROI를 dilation(radius 0/1/2/4px)한 뒤 동일 hysteresis를 적용한다
 
 절대 밝기 대신 주변 대비 밝기를 계산한다.
 
-$$Z(p)=\frac{I(p)-\operatorname{median}_{N(p)}I}{1.4826\,MAD(p)+\epsilon}$$
+$$Z(p)=\frac{I(p)-\mathrm{median}_{N(p)}I}{1.4826\,MAD(p)+\epsilon}$$
 
 예를 들어 배경/void 밝기가 70/150인 이미지와 130/210인 이미지의 밝기 차이는 모두 80이다. Local median/MAD를 이용하면 배경 밝기와 noise 차이를 고려할 수 있다. Z에 hysteresis를 적용하고 window 3/5/7/11px 등을 비교한다. 큰 void 내부가 배경으로 추정되거나 MAD가 0에 가까운 경우를 주의한다.
 
@@ -92,7 +92,7 @@ $$Z(p)=\frac{I(p)-\operatorname{median}_{N(p)}I}{1.4826\,MAD(p)+\epsilon}$$
 
 Morphological opening으로 작은 밝은 구조가 제거된 배경을 만들고 원본에서 뺀다.
 
-$$T_r=I-\operatorname{Opening}(I,B_r)$$
+$$T_r=I-\mathrm{Opening}(I,B_r)$$
 
 Disk radius 1/2/3/5px 등의 response를 고정 보정 후 결합하고 ROI 안에서 hysteresis를 수행한다. 작은 밝은 구조를 강조하기 좋지만 정상 밝은 구조도 함께 강조될 수 있다.
 
@@ -123,7 +123,7 @@ LoG/DoG local maximum을 seed로 사용하고 원본 local contrast로 영역을
 
 원본의 local linear structure를 참고해 anomaly map을 보정하고 thresholding한다.
 
-$$A'=\operatorname{GuidedFilter}(I,A)$$
+$$A'=\mathrm{GuidedFilter}(I,A)$$
 
 Radius와 regularization을 탐색한다. 원본 경계에 맞춰 score가 개선될 수 있지만 작은 void response가 약해지거나 FPN 구조가 전달될 수도 있다.
 
