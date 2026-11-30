@@ -228,24 +228,130 @@ python refinement/csam_void/run.py --data-root "D:/data" --ad-model MODEL_NAME -
 
 I = 원본 grayscale pixel intensity, A = anomaly score 또는 명시한 heatmap proxy, Z/T/L = local contrast/top-hat/LoG feature. S0–S9는 학습 없이 refinement를 수행하지만 validation parameter 탐색은 포함한다. S15는 pretrained inference이고 현 명세에서는 SAM fine-tuning을 요구하지 않는다.
 
-| ID | 카테고리 | 계산 입력 및 AD 역할 | 구현 및 탐색 | 필요한 데이터/비고 |
-|---|---|---|---|---|
-| S0 | Baseline / Training-free | A 또는 기존 pred mask; I 미사용 | 제공 pred_mask 그대로; 없으면 확인된 AD calibration으로 복원. 둘 다 없으면 명시 opt-in에서 S0-proxy (validation-fit LUT/rank threshold) | Exact AD baseline과 proxy 분리; 실제 threshold 변경 금지 |
-| S1 | Baseline / Image Processing | I intensity; A는 ROI만 지정 | AD pred_mask ROI + 원본 intensity hysteresis; low/high validation grid | 기존 팀 baseline 구현·threshold/대상 score를 확인하면 그대로 재현. 확인 전에는 S1-proxy 표시, 기존과 동일하다고 주장 금지 |
-| S2 | Baseline / Image Processing | I intensity; A는 확장 ROI만 지정 | S1 + ROI dilation; radius 0/1/2/4 | radius 0에서 S1과 일치 |
-| S3 | Image Processing | Z(I); A는 ROI만 지정 | hard/expanded ROI 내 robust local contrast Z=(I-local median)/(1.4826*MAD+eps), adaptive hysteresis | window, eps floor, low/high, ROI 확장; 큰 결함용 multi-window max 비교 |
-| S4 | Image Processing | T(I); A는 ROI만 지정 | multi-scale white top-hat = I-opening(I,disk); scale별 train/val 고정 보정 후 max; ROI 내 hysteresis | radius, threshold; 큰 결함 대응 scale 포함 |
-| S5 | Image Processing | L(I), local contrast(I); A는 ROI만 지정 | scale-normalized -sigma² LoG(밝은 blob 양수) 또는 DoG local maxima seed, contrast 기반 region growing | sigma, seed threshold, growth threshold, ROI; response mask 자체를 GT로 취급 금지 |
-| S6 | Spatial Refinement / Filtering | A를 filtering, I는 guidance | 원본 I를 guide로 하는 A의 guided filter, score threshold | radius 1/2/4, eps 1e-4/1e-3/1e-2 (I in [0,1]); constant guide 안전 |
-| S7 | Spatial Refinement / Graph | A + Z(I)로 seed, I로 edge weight; ROI 선택 | seeded Random Walker, foreground=높은 A와 contrast, background=낮은 A/contrast 또는 명시 ROI 외부; unlabeled는 미확정 | beta, seed threshold, 4/8 graph 명시; foreground seed 없으면 empty, background 없으면 보수적 fallback 또는 blocked 기록 |
-| S8 | Spatial Refinement / Graph Optimization | A + I feature로 unary, I로 pairwise; seed/ROI 선택 | binary Graph Cut/min-cut: unary = -log(p), -log(1-p) (calibrated fused score), pairwise lambda*exp(-beta*(I_p-I_q)^2); foreground/background seed optional | lambda 0 포함, beta/seed/4-neighbor 비교; single pixel 과평활화 점검 |
-| S9 | Feature Fusion / Training-free | A + Z(I) + T(I) + L(I), soft prior | full-image soft prior weighted fusion A/Z/Top-hat/LoG; nonnegative weights sum 1, hysteresis 또는 single threshold | A-only/image-feature-only 포함, hard/expanded/soft ROI ablation; default weights .4/.3/.2/.1은 탐색 초기값 |
-| S10 | ML / Supervised | I, A, Z, T, L 및 local statistics | LightGBM binary pixel classifier, feature I/A/Z/Top-hat/LoG + local statistics; train-only pixel sampling & class weights | labeled train maps 필수; hard negatives 포함; val early stopping/calibration, 모든 test pixel 추론 |
-| S11 | DL / Supervised (Control) | I only; A 미사용 | full-resolution image-only CNN | labeled train; S12/S13과 동일 backbone, loss, 학습 budget, seed |
-| S12 | DL / Supervised | I + A (2 channels) | S11에 A channel 추가 | labeled train maps; AD 기여도 |
-| S13 | DL / Supervised / Feature Fusion | I + A + Z + T + L (기본 5 channels) | S12에 Z/Top-hat/LoG channel 추가 | labeled train maps; feature 기여도 |
-| S14 | DL / Synthetic Supervision | 합성/실제 I + A, S12/13 feature; frozen AD로 합성 map 생성 | 정상 train 이미지에 synthetic void 및 GT 생성 → frozen AD provider로 map 추론 → S12/13 pretrain → 가능하면 real labeled train fine-tune | 실제 provider/checkpoint 또는 동일 조건에서 사전 export한 synthetic triplet 필수; real GT 없으면 synthetic-only 별도 태그, fine-tune 미완료 표시 |
-| S15 | DL / Foundation Model | I는 SAM image input, A/ROI는 prompt 생성 | 고정 SAM checkpoint/구현에 ROI box, A local max positive point, 주변 negative point, 선택 mask prompt 전달. ROI별 후보 mask 중 GT 없이 model confidence 등 사전 고정 규칙으로 선택하고 합집합 | checkpoint/local 경로 필수, native mask inverse transform nearest. no prompt→empty. SAM2 등 대안은 별도 ID로 기록; 원본과 다른 해상도에서 평가 금지 |
+### Baseline — S0–S2
+
+#### S0. AD Pred Mask
+
+- **분류:** Baseline / Training-free
+- **계산 입력 및 AD 역할:** A 또는 기존 pred mask; I 미사용
+- **구현 및 탐색:** 제공 pred_mask 그대로; 없으면 확인된 AD calibration으로 복원. 둘 다 없으면 명시 opt-in에서 S0-proxy (validation-fit LUT/rank threshold)
+- **필수 조건 / 검증:** Exact AD baseline과 proxy 분리; 실제 threshold 변경 금지
+
+#### S1. ROI + Hysteresis
+
+- **분류:** Baseline / Image Processing
+- **계산 입력 및 AD 역할:** I intensity; A는 ROI만 지정
+- **구현 및 탐색:** AD pred_mask ROI + 원본 intensity hysteresis; low/high validation grid
+- **필수 조건 / 검증:** 기존 팀 baseline 구현·threshold/대상 score를 확인하면 그대로 재현. 확인 전에는 S1-proxy 표시, 기존과 동일하다고 주장 금지
+
+#### S2. Expanded ROI + Hysteresis
+
+- **분류:** Baseline / Image Processing
+- **계산 입력 및 AD 역할:** I intensity; A는 확장 ROI만 지정
+- **구현 및 탐색:** S1 + ROI dilation; radius 0/1/2/4
+- **필수 조건 / 검증:** radius 0에서 S1과 일치
+
+### Image Processing — S3–S5
+
+#### S3. Local Contrast + Adaptive Hysteresis
+
+- **분류:** Image Processing
+- **계산 입력 및 AD 역할:** Z(I); A는 ROI만 지정
+- **구현 및 탐색:** hard/expanded ROI 내 robust local contrast Z=(I-local median)/(1.4826*MAD+eps), adaptive hysteresis
+- **필수 조건 / 검증:** window, eps floor, low/high, ROI 확장; 큰 결함용 multi-window max 비교
+
+#### S4. Multi-scale White Top-hat
+
+- **분류:** Image Processing
+- **계산 입력 및 AD 역할:** T(I); A는 ROI만 지정
+- **구현 및 탐색:** multi-scale white top-hat = I-opening(I,disk); scale별 train/val 고정 보정 후 max; ROI 내 hysteresis
+- **필수 조건 / 검증:** radius, threshold; 큰 결함 대응 scale 포함
+
+#### S5. LoG/DoG + Seeded Region Growing
+
+- **분류:** Image Processing
+- **계산 입력 및 AD 역할:** L(I), local contrast(I); A는 ROI만 지정
+- **구현 및 탐색:** scale-normalized -sigma² LoG(밝은 blob 양수) 또는 DoG local maxima seed, contrast 기반 region growing
+- **필수 조건 / 검증:** sigma, seed threshold, growth threshold, ROI; response mask 자체를 GT로 취급 금지
+
+### Spatial Refinement — S6–S8
+
+#### S6. Guided Filter + Threshold
+
+- **분류:** Spatial Refinement / Filtering
+- **계산 입력 및 AD 역할:** A를 filtering, I는 guidance
+- **구현 및 탐색:** 원본 I를 guide로 하는 A의 guided filter, score threshold
+- **필수 조건 / 검증:** radius 1/2/4, eps 1e-4/1e-3/1e-2 (I in [0,1]); constant guide 안전
+
+#### S7. Seeded Random Walker
+
+- **분류:** Spatial Refinement / Graph
+- **계산 입력 및 AD 역할:** A + Z(I)로 seed, I로 edge weight; ROI 선택
+- **구현 및 탐색:** seeded Random Walker, foreground=높은 A와 contrast, background=낮은 A/contrast 또는 명시 ROI 외부; unlabeled는 미확정
+- **필수 조건 / 검증:** beta, seed threshold, 4/8 graph 명시; foreground seed 없으면 empty, background 없으면 보수적 fallback 또는 blocked 기록
+
+#### S8. Graph Cut
+
+- **분류:** Spatial Refinement / Graph Optimization
+- **계산 입력 및 AD 역할:** A + I feature로 unary, I로 pairwise; seed/ROI 선택
+- **구현 및 탐색:** binary Graph Cut/min-cut: unary = -log(p), -log(1-p) (calibrated fused score), pairwise lambda*exp(-beta*(I_p-I_q)^2); foreground/background seed optional
+- **필수 조건 / 검증:** lambda 0 포함, beta/seed/4-neighbor 비교; single pixel 과평활화 점검
+
+### Feature Fusion / ML — S9–S10
+
+#### S9. Soft Prior Feature Fusion
+
+- **분류:** Feature Fusion / Training-free
+- **계산 입력 및 AD 역할:** A + Z(I) + T(I) + L(I), soft prior
+- **구현 및 탐색:** full-image soft prior weighted fusion A/Z/Top-hat/LoG; nonnegative weights sum 1, hysteresis 또는 single threshold
+- **필수 조건 / 검증:** A-only/image-feature-only 포함, hard/expanded/soft ROI ablation; default weights .4/.3/.2/.1은 탐색 초기값
+
+#### S10. Pixel-wise LightGBM
+
+- **분류:** ML / Supervised
+- **계산 입력 및 AD 역할:** I, A, Z, T, L 및 local statistics
+- **구현 및 탐색:** LightGBM binary pixel classifier, feature I/A/Z/Top-hat/LoG + local statistics; train-only pixel sampling & class weights
+- **필수 조건 / 검증:** labeled train maps 필수; hard negatives 포함; val early stopping/calibration, 모든 test pixel 추론
+
+### Deep Learning — S11–S13
+
+#### S11. Image-only CNN
+
+- **분류:** DL / Supervised (Control)
+- **계산 입력 및 AD 역할:** I only; A 미사용
+- **구현 및 탐색:** full-resolution image-only CNN
+- **필수 조건 / 검증:** labeled train; S12/S13과 동일 backbone, loss, 학습 budget, seed
+
+#### S12. Image + Anomaly Map CNN
+
+- **분류:** DL / Supervised
+- **계산 입력 및 AD 역할:** I + A (2 channels)
+- **구현 및 탐색:** S11에 A channel 추가
+- **필수 조건 / 검증:** labeled train maps; AD 기여도
+
+#### S13. CNN + Local Features
+
+- **분류:** DL / Supervised / Feature Fusion
+- **계산 입력 및 AD 역할:** I + A + Z + T + L (기본 5 channels)
+- **구현 및 탐색:** S12에 Z/Top-hat/LoG channel 추가
+- **필수 조건 / 검증:** labeled train maps; feature 기여도
+
+### Advanced Learning — S14–S15
+
+#### S14. Synthetic Pretraining + Real Fine-tuning
+
+- **분류:** DL / Synthetic Supervision
+- **계산 입력 및 AD 역할:** 합성/실제 I + A, S12/13 feature; frozen AD로 합성 map 생성
+- **구현 및 탐색:** 정상 train 이미지에 synthetic void 및 GT 생성 → frozen AD provider로 map 추론 → S12/13 pretrain → 가능하면 real labeled train fine-tune
+- **필수 조건 / 검증:** 실제 provider/checkpoint 또는 동일 조건에서 사전 export한 synthetic triplet 필수; real GT 없으면 synthetic-only 별도 태그, fine-tune 미완료 표시
+
+#### S15. SAM Prompt Refinement
+
+- **분류:** DL / Foundation Model
+- **계산 입력 및 AD 역할:** I는 SAM image input, A/ROI는 prompt 생성
+- **구현 및 탐색:** 고정 SAM checkpoint/구현에 ROI box, A local max positive point, 주변 negative point, 선택 mask prompt 전달. ROI별 후보 mask 중 GT 없이 model confidence 등 사전 고정 규칙으로 선택하고 합집합
+- **필수 조건 / 검증:** checkpoint/local 경로 필수, native mask inverse transform nearest. no prompt→empty. SAM2 등 대안은 별도 ID로 기록; 원본과 다른 해상도에서 평가 금지
+
 
 **후속 입력 ablation (선택 연구; 필수 S0–S15 범위 변경 없음):** S3-I/S4-I/S5-I는 기존 원본 기반 방식, S3-A/S4-A/S5-A는 동일 연산을 A에 적용하는 방식이다. S5-A의 seed 및 region-growing evidence 모두 A를 사용하며 mixed variant는 별도 기록한다. S6-I는 guide=I, S6-A는 guide=A(자기 guided filtering), 두 경우 filtering input=A. 동일 ROI, split, 평가 subset 및 validation 탐색 budget에서 비교한다. 결과에 feature source(I/A), guidance source, ROI 및 score provenance를 기록하고 원본 기반 결과와 proxy 기반 결과를 구분한다.
 
