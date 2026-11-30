@@ -35,7 +35,7 @@ refinement/csam_void/
     reporting.py                # HTML/CSV/JSON
     providers.py                # optional frozen AD inference contract
   tools/
-    prepare_ad_manifest.py      # 기존 AD 출력 → 공통 manifest
+    prepare_ad_manifest.py      # 기존 AD 출력 / root 탐색 → 공통 manifest
     make_demo.py                # 공개 가능한 deterministic synthetic fixture
   tests/
 ```
@@ -65,7 +65,7 @@ python refinement/csam_void/run.py --manifest /data/refinement.csv --config refi
 | split | train / val / test |
 | equipment, lot | 장비 및 전체 장비에 걸쳐 유일한 root lot 그룹 |
 | wafer | optional 문자열; leading zero 보존 |
-| anomaly_map | native H×W float NPY (raw 권장) |
+| anomaly_map | native H×W float NPY (raw 권장); §3.3에서 확인된 score PNG는 adapter로 변환. mask-only 입력은 비워두고 method별 preflight |
 | normalized_map | optional AD 정규화 NPY |
 | pred_mask | optional AD binary mask, 원본 좌표계 |
 | ad_run_id | AD 모델/weight/preprocessing/calibration 식별 |
@@ -84,10 +84,63 @@ python refinement/csam_void/run.py --manifest /data/refinement.csv --config refi
 기존 `anomaly-detection/csam_void/run.py`의 `load_manifest`, `save_eval`, `score_processing.py`를 참고한다. 기존 manifest 필수 열은 image, mask, label, split, equipment, lot이며 wafer 선택. 기존 ID는 CSV 물리적 행 번호(헤더 다음 행부터 2)이고 `scores.csv`에 id/image/equipment/lot/label/score/prediction/raw_score/wafer/native_map_max가 기록된다.
 
 - AD 실행 시 `--save-raw-maps` 필요. 각 experiment의 val/test에 `<id>.npy`(native raw), `<id>_normalized.npy`, scores.csv 및 panel PNG가 생성된다. 상위 experiment에는 threshold.json, protocol에는 split_audit.json이 있다. PNG heatmap에서 score/mask 역추출하지 않는다.
-- S0/ROI용 pred_mask 파일이 없으면 기존 normalized map > 0.5 (strict >)로 복원. raw만 있으면 AD threshold.json의 pixel_threshold/min/max를 이용해 기존 `normalize_scores`와 동일 복원(동일 범위일 때 > threshold → 1, == → 0.5, < → 0); 재현 테스트 필수. `scores.csv.prediction`은 image label이므로 pixel mask로 사용 금지.
+- 기존 저장소 AD export에 한하여 S0/ROI용 pred_mask 파일이 없으면 기존 normalized map > 0.5 (strict >)로 복원. raw만 있으면 AD threshold.json의 pixel_threshold/min/max를 이용해 기존 `normalize_scores`와 동일 복원(동일 범위일 때 > threshold → 1, == → 0.5, < → 0); 재현 테스트 필수. `scores.csv.prediction`은 image label이므로 pixel mask로 사용 금지.
 - 기존 AD export는 val/test만 제공한다. S10/S12/S13/S14의 train map 및 S14 synthetic map은 별도 export/provider가 필요하다. train map을 val/test로 대체하거나 GT를 blur해 실제 AD map이라고 속이지 않는다. S11은 image-only라 train AD map 불필요.
 - adapter는 기존 manifest와 split_audit/scores를 ID와 실제 image path로 교차 확인하고 경로가 옮겨졌다면 명시적인 root mapping을 사용한다. 행 순서나 stem만으로 조인하지 않는다. 기존 AD 코드를 수정하지 않고 adapter/provider를 새 과제 안에 둔다.
-- 외부 팀의 AD output 형식은 미확정이다. 위 공통 규격으로 변환하는 adapter 계약을 먼저 구현하고 실제 파일 형식을 확인한 뒤 추가한다. 이미 생성된 map을 쓰는 offline 경로가 기본이다.
+- 외부 팀의 디렉터리 구조는 §3.3에 확인된 형태로 지원한다. proc PNG의 score/mask 의미 및 encoding은 미확정이다. 이미 생성된 map을 쓰는 offline 경로가 기본이다.
+
+### 3.3 현재 실데이터 폴더 구조 (우선 지원할 입력 방식)
+
+사용자가 제공한 경로 구조를 일반화했다. 공개 저장소에는 실제 lot명 등 내부 식별자를 기록하지 않는다.
+
+```text
+<data-root>/
+  <lot>/
+    <wafer>/
+      <group>/
+        target/
+          chip_X188_Y204.png                 # original
+        results_<ad-model>/
+          images/target/proc/
+            chip_X188_Y204.png               # AD output PNG
+        review/masks/
+          chip_X188_Y204.png                 # GT mask for reviewed abnormal chip
+```
+
+- `<lot>/<wafer>/<group>`은 디렉터리 계층 그대로 보존한다. group의 의미(설비 ID인지, 검사 조건/기타 ID인지)는 확인 전 단정하지 않는다. wafer와 chip 좌표는 문자열로도 보존하고 좌표를 array index로 사용하지 않는다.
+- 사용자가 root와 AD model명(디렉터리의 `results_` 뒤 전체 문자열)만 지정하면 자동 탐색 및 manifest 생성이 가능해야 한다. 단, 입력 해석에 필요한 AD output kind, GT review coverage, split/equipment metadata는 CLI/config 또는 명시 metadata 파일에서 제공한다.
+- `--data-root`와 `--manifest`는 상호 배타적 입력 방식이며 root 모드에서 `--ad-model` 필수. optional `--lot`, `--wafer`, `--group` 필터(복수 선택 가능). pathlib로 Windows 및 Linux 절대/상대 경로와 공백을 처리한다.
+- 원본 `target/chip_X*_Y*.png`을 canonical sample 목록으로 삼는다. 동일 <lot>/<wafer>/<group> 하위의 선택된 results 폴더 및 review/masks에서 **동일 파일명**으로 매칭한다. 키는 (lot, wafer, group, chip filename), sample_id는 이 키의 안정적이고 충돌 없는 안전 문자열/hash. chip 파일명만으로 전체 root에서 조인하지 않는다. 동일 좌표가 다른 wafer/lot에 반복될 수 있다. 모델명이 다른 결과 폴더는 한 실행에 섞지 않는다.
+- 정상/불량 GT를 발견한 목록으로만 샘플을 선정하지 말고 original 전체를 탐색한다. AD 미존재, GT orphan, AD orphan, shape mismatch, 중복, 손상 파일, 빈 mask, review 폴더 누락, 선택 결과 폴더 누락은 유형별로 audit.csv에 기록한다. AD 결과 미존재를 all-zero map이나 정상 판정으로 바꾸지 않는다. strict/partial 규칙에 따라 명시적으로 차단/제외하며 평가 대상 수를 표시한다.
+
+**AD output PNG 해석 (현재 미확정)**
+
+`proc`의 PNG는 경로상 AD 결과라는 점만 확인되었다. 연속형 anomaly score, binary pred mask, 색상 heatmap/overlay 또는 다른 processed image인지는 아직 확인되지 않았다. 파일 확장자, 채널 수, 유일값 개수만으로 의미를 단정하지 않는다.
+
+| 명시된 output kind | 입력 처리 |
+|---|---|
+| score_png | 단일 채널 uint8/uint16 등 명시 encoding을 사용. 원래 score와의 mapping, dtype/range, polarity, normalization 및 AD threshold를 기록하고 float32로 변환. 단순 /255 또는 /65535는 해당 encoding이 확인된 경우만 적용. 양자화된 PNG를 lossless raw float map이라고 부르지 않는다. |
+| binary_mask | 명시된 foreground 값/encoding에 따라 bool pred_mask로 로드. S0~S5 등 mask ROI 기반 방법 지원. 연속형 score가 필요한 방법은 별도 map 없으면 blocked; binary prior ablation은 별도 variant로 명시. |
+| visualization / unknown | JET/RGB heatmap, overlay, panel 또는 의미 미확정 PNG는 정량 anomaly map으로 변환하지 않는다. AD 담당자로부터 raw/normalized score 또는 pred_mask export 요청. |
+
+- `--ad-output-kind score_png|binary_mask|visualization`, score/mask encoding, `--ad-threshold`(값/스케일/비교연산 명시) 또는 calibration 파일, 별도 score/pred_mask 상대 경로 template을 config로 지원한다. `proc`에 두 종류가 모두 있다고 가정하지 않는다.
+- AD threshold 또는 명시 pred_mask가 없으면 S0 및 ROI baseline은 blocked. Validation에서 새 threshold를 fit하는 경우 기존 AD baseline이 아니라 별도 proxy로 기록한다. S6/S7/S8/S9/S10/S12/S13/S14/S15 등 각 방법의 실제 continuous map 필요 여부를 registry에 명시한다. S11은 original-only. 모든 방법을 무조건 실행 가능하다고 주장하지 않는다.
+- 원본/AD/GT는 native H×W 일치 필수. 불일치 시 확인된 geometry metadata가 있어야 복원한다. GT와 binary mask는 nearest, continuous map은 bilinear; 이미지 방향/transpose 추정 금지.
+
+**GT 및 split 정책**
+
+- review/masks에 대응되는 nonempty GT mask가 있으면 reviewed abnormal(label=1). GT mask의 foreground encoding은 명시(예: 0=background, 255=void). 빈 파일/빈 mask는 review metadata와 모순되는지 검사한다.
+- GT mask가 없다는 사실만으로 normal(label=0)이라고 판단하지 않는다. 사용자가 해당 dataset 전체 review가 완료되어 mask 없는 칩은 정상임을 확인하면 `--missing-mask-policy normal` 사용 가능. 기본 `unknown`은 label=-1, 정상 평가 및 supervised loss에서 제외. 별도 review status CSV로 confirmed normal/abnormal/unreviewed 지정 지원. 미확정 칩의 임의 zero GT 생성 금지.
+- `--split-file`로 lot별 train/val/test와 equipment mapping 제공 가능. group이 equipment라는 확인 또는 별도 mapping 없이는 equipment holdout blocked. split이 없는 경우 명시 `--generate-split`로 root lot 단위 deterministic group split을 생성하고 class/size/lot 분포 audit; 비율 초기 후보 60/20/20, seed 고정. 같은 root lot을 wafer/group 단위로 나누지 않는다. 충분한 lot과 양/음성 class가 없으면 blocked; 이미 AD 학습에 사용된 lot은 독립 test로 간주하지 않는다.
+- 생성된 manifest와 review/split/AD provenance는 output 경로에 저장하고 기존 입력 디렉터리는 수정하지 않는다. 다음 실행부터 manifest 재사용 가능. 비교 대상 방법은 공통 평가 sample 집합 사용, 결측에 의한 방법별 임의 subset 비교 금지. unreviewed 제외 내역은 audit에 별도 저장한다.
+
+Windows 예시 (실제 경로/모델명/threshold는 내부 환경에서 지정; score_png encoding이 확인된 경우의 명령):
+
+```powershell
+python refinement/csam_void/run.py --data-root "D:/data" --ad-model "MODEL_NAME" --ad-output-kind score_png --split-file "D:/metadata/splits.csv" --config refinement/csam_void/configs/default.yaml --methods all --protocol pooled --out "D:/results/refine01" --preflight-only
+```
+
+preflight가 성공하고 필요한 checkpoint/provider까지 준비되면 `--preflight-only`를 제거하여 실행한다. Root adapter의 dry run 및 fixture 테스트에 동일 chip filename의 다른 wafer, 다중 AD model, missing GT의 unknown/confirmed-normal 분기, missing AD, orphan, 8/16-bit score/mask, 잘못된 PNG kind, Windows 경로 및 split leakage를 포함한다.
 
 ## 4. Split 및 공통 처리
 
@@ -105,7 +158,7 @@ python refinement/csam_void/run.py --manifest /data/refinement.csv --config refi
 
 | ID | 구현 및 탐색 | 필요한 데이터/비고 |
 |---|---|---|
-| S0 | 제공 pred_mask 그대로; 없으면 §3.2 복원. score는 AD native map | AD baseline; 원래 threshold 변경 금지. 별도 sweep은 진단용 |
+| S0 | 제공 pred_mask 그대로; 없으면 확인된 AD calibration으로 §3.2/3.3에 따라 복원. score는 사용 가능한 AD native map(없으면 binary, 명시) | AD baseline; 원래 threshold 변경 금지. 별도 sweep은 진단용 |
 | S1 | AD pred_mask ROI + 원본 intensity hysteresis; low/high validation grid | 기존 팀 baseline 구현·threshold/대상 score를 확인하면 그대로 재현. 확인 전에는 S1-proxy 표시, 기존과 동일하다고 주장 금지 |
 | S2 | S1 + ROI dilation; radius 0/1/2/4 | radius 0에서 S1과 일치 |
 | S3 | hard/expanded ROI 내 robust local contrast Z=(I-local median)/(1.4826*MAD+eps), adaptive hysteresis | window, eps floor, low/high, ROI 확장; 큰 결함용 multi-window max 비교 |
@@ -193,7 +246,7 @@ S14 합성: 1px/tiny/large 불규칙 밝은 결함, contrast/PSF blur/배경 변
 ## 10. 실데이터 실행 전 확보할 사항 (사용자/AD 담당자)
 
 - 기존 ROI + Hysteresis 원본 코드/설정 및 적용 대상 score, connectivity, 비교 연산.
-- 원본/GT manifest 및 장비·lot split, GT 수량과 크기 분포, 정밀 mask 품질.
+- §3.3 root 구조는 확인됨. proc PNG의 의미/encoding, 별도 score/pred_mask 경로, review 완료 범위(마스크 없는 칩이 정상인지), group 폴더 의미/설비 mapping, lot split, GT 수량과 크기 분포 및 정밀 mask 품질은 추가 확인 필요.
 - Frozen AD 모델 버전 및 fold별 train/val/test anomaly map, pred mask 또는 calibration, 좌표 복원 방식. train export 및 합성 이미지 추론 provider/checkpoint 접근 여부.
 - SAM checkpoint/사용 허가 및 실행 환경(CPU/GPU, 오프라인 여부), 목표 FP budget/최소 recall/허용 latency.
 - 미확인 항목은 config placeholder 및 명시적 blocked 이유로 관리한다. 사용자에게 확인하기 전 사내 경로나 데이터 수치를 임의로 생성하지 않는다.
