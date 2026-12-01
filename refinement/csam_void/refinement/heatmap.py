@@ -41,14 +41,27 @@ def decode(rgb, config):
     winners, stats = [], {}
     for name in [names] if isinstance(names, str) else names:
         lut = palette(name, config.get("color_order", "RGB"))
-        dist, idx = cKDTree(lut).query(colors, k=2)
+        dist, idx = cKDTree(lut).query(colors, k=3)
         d = dist[:, 0]
         tied = np.isclose(d, dist[:, 1])
+        # Only resolve a non-exact tie between two adjacent LUT indices.
+        adjacent = (
+            tied
+            & (d > 0)
+            & (d <= config.get("tolerance", 0))
+            & ~np.isclose(d, dist[:, 2])
+            & (np.abs(idx[:, 0] - idx[:, 1]) == 1)
+        )
+        resolved = adjacent & bool(config.get("allow_adjacent_ties", False))
+        score_indices = idx[:, 0].astype(np.float64)
+        score_indices[resolved] = (idx[resolved, 0] + idx[resolved, 1]) / 2.0
         ordered = np.argsort(d)
         cumulative = counts[ordered].cumsum() / counts.sum()
         stats[name] = {
             "exact": float(np.average(d == 0, weights=counts)),
             "ambiguous": float(np.average(tied, weights=counts)),
+            "resolved_adjacent": float(np.average(resolved, weights=counts)),
+            "unresolved_ambiguous": float(np.average(tied & ~resolved, weights=counts)),
             "outside": float(
                 np.average(d > config.get("tolerance", 0), weights=counts)
             ),
@@ -57,7 +70,7 @@ def decode(rgb, config):
             "max": float(d.max()),
         }
         winners.append(
-            ((stats[name]["outside"], stats[name]["mean"]), name, idx[:, 0], len(lut))
+            ((stats[name]["outside"], stats[name]["mean"]), name, score_indices, len(lut))
         )
     winners.sort(key=lambda x: x[0])
     best, name, indices, size = winners[0]
@@ -65,7 +78,7 @@ def decode(rgb, config):
         raise DecodeError("ambiguous LUT candidates", stats)
     if (
         stats[name]["outside"] > config.get("max_outside_fraction", 0)
-        or stats[name]["ambiguous"] > 0
+        or stats[name]["unresolved_ambiguous"] > 0
     ):
         raise DecodeError(
             "invalid/ambiguous heatmap colors; inspect LUT, overlay or legend", stats
