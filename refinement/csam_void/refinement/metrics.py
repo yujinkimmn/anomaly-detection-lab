@@ -1,6 +1,7 @@
 """Native-grid evaluation. All operating point selection consumes validation records."""
 
 from collections import Counter, defaultdict
+from dataclasses import replace
 
 import numpy as np
 from scipy import ndimage as ndi
@@ -50,8 +51,28 @@ def match(ng, npred, ious):
     return {int(i + 1): int(j + 1) for i, j in zip(ri, ci) if j < npred}
 
 
+def native_prediction(entry, pred):
+    """Project a full-field working grid to native pixels for comparable metrics."""
+    scale = int(entry.row.get("processing_scale", 1))
+    if scale == 1:
+        return pred
+    h, w = entry.row["native_shape"]
+    def project(arr):
+        if arr.shape != (h * scale, w * scale):
+            raise ValueError("prediction grid does not match native geometry")
+        return arr.reshape(h, scale, w, scale).max(axis=(1, 3))
+    return replace(pred, score=project(pred.score), mask=project(pred.mask),
+                   roi=project(pred.roi) if pred.roi is not None else None)
+
+
+def native_gt(entry, gt):
+    scale = int(entry.row.get("processing_scale", 1))
+    return gt[::scale, ::scale] if gt is not None else None
+
+
 def basic(entry, pred, detail=True):
-    mask, gt = pred.mask, entry.gt
+    pred = native_prediction(entry, pred)
+    mask, gt = pred.mask, native_gt(entry, entry.gt)
     r = {
         "sample_id": entry.sample.id,
         "label": entry.label,
@@ -66,7 +87,7 @@ def basic(entry, pred, detail=True):
     }
     r["predicted_area"] = int(mask.sum())
     if entry.partial is not None:
-        truth, valid = entry.partial
+        truth, valid = (native_gt(entry, item) for item in entry.partial)
         r.update(
             partial_tp=int((truth & valid & mask).sum()),
             partial_fp=int((~truth & valid & mask).sum()),
@@ -274,11 +295,12 @@ def ranks(entries, predictions, binary):
     for e, p in zip(entries, predictions):
         if e.gt is None:
             continue
-        gl, sizes = labels(e.gt)
+        gt = native_gt(e, e.gt)
+        gl, sizes = labels(gt)
         inv = 1 / np.maximum(1, sizes).astype(float)
         inv[0] = 0
-        scores.append(p.score.ravel())
-        targets.append(e.gt.ravel())
+        scores.append(native_prediction(e, p).score.ravel())
+        targets.append(gt.ravel())
         pro_weights.append(inv[gl.ravel()])
     result = {
         "pixel_ap": None,
