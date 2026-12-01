@@ -26,6 +26,7 @@ PATHS = (
     "calibration",
     "geometry",
     "ignore_mask",
+    "image_float",
 )
 
 
@@ -153,6 +154,7 @@ def discover(cfg, audit):
     if not model or any(c in model for c in "/\\"):
         raise ValueError("ad_model must be the results_ suffix")
     output = ds["ad_output"]
+    image_input = ds.get("image_input", {})
     for cap in sorted(captures):
         lot, wafer, res = cap.parent.parent.name, cap.parent.name, cap.name
         if any(
@@ -235,14 +237,19 @@ def discover(cfg, audit):
                 ad_run_id=ds.get("ad_run_id", model),
                 fold_id="pooled",
             )
+            if image_input.get("kind", "png") == "float_npy":
+                candidate = cap / image_input["template"].format(**meta)
+                if not candidate.is_file():
+                    raise ValueError(f"missing float chip image: {candidate}")
+                row["image_float"] = str(candidate)
             if chip not in records:
                 issue("missing CSV row", chip)
             mask = cap / "review/masks" / chip
             row["mask"] = str(mask) if mask.is_file() else ""
             path = proc / (
-                Path(chip).with_suffix(".npy") if output["kind"] == "raw_npy" else chip
+                Path(chip).with_suffix(".npy") if output["kind"] in ("raw_npy", "normalized_npy") else chip
             )
-            for key in PATHS[2:]:
+            for key in PATHS[2:-1]:
                 template = output.get(key + "_template")
                 candidate = (
                     cap / template.format(**meta)
@@ -293,6 +300,28 @@ def float_map(path):
     return arr.astype(np.float32)
 
 
+def unit_float(path):
+    arr = float_map(path)
+    if not np.isfinite(arr).all() or not arr.size or arr.min() < 0 or arr.max() > 1:
+        raise ValueError(f"expected finite float NPY in [0,1]: {path}")
+    return arr
+
+
+def full_field(arr, native_shape, scale, working_shape):
+    expected = tuple(n * scale for n in native_shape)
+    if arr.shape != expected:
+        raise ValueError(f"full-field NPY shape mismatch {arr.shape} vs {expected}")
+    if arr.shape == working_shape:
+        return arr
+    if working_shape != native_shape:
+        raise ValueError("float input grid mismatch")
+    return cv2.resize(arr, (native_shape[1], native_shape[0]), interpolation=cv2.INTER_AREA)
+
+
+def expand_mask(mask, scale):
+    return np.repeat(np.repeat(mask, scale, axis=0), scale, axis=1) if scale != 1 else mask
+
+
 def relative_rank(raw):
     return (
         (rankdata(raw, method="average").reshape(raw.shape) - 1) / max(1, raw.size - 1)
@@ -321,7 +350,19 @@ def load_rows(rows, cfg, audit):
         groups[row["lot_dir"]] = row["rootlot"]
         started = time.perf_counter()
         arr = gray(row["image"])
-        image = arr.astype(np.float32) / np.iinfo(arr.dtype).max
+        native_shape = arr.shape
+        image_input = ds.get("image_input", {})
+        scale = image_input.get("scale", 1)
+        work_scale = scale if ds.get("processing_grid", "native") == "upsampled" else 1
+        working_shape = tuple(n * work_scale for n in native_shape)
+        if image_input.get("kind", "png") == "float_npy":
+            if not row.get("image_float"):
+                raise ValueError(f"missing float image path: {sid}")
+            source = unit_float(row["image_float"])
+            image = full_field(source, native_shape, scale, working_shape)
+        else:
+            source = arr
+            image = arr.astype(np.float32) / np.iinfo(arr.dtype).max
         image_load = time.perf_counter() - started
         digest = stable(
             [str(arr.shape), str(arr.dtype), hashlib.sha256(arr.tobytes()).hexdigest()]
@@ -335,10 +376,13 @@ def load_rows(rows, cfg, audit):
         for k in (*PATHS, "gt_csv"):
             if row.get(k) and row[k] not in hashes:
                 hashes[row[k]] = sha(row[k])
-        row.update(native_shape=list(arr.shape), image_dtype=str(arr.dtype))
+        row.update(native_shape=list(native_shape), image_dtype=str(source.dtype),
+                   processing_shape=list(image.shape), processing_scale=work_scale)
         gt = binary(row["mask"]) if row.get("mask") else None
-        if gt is not None and gt.shape != image.shape:
-            raise ValueError(f"native GT shape mismatch: {sid}")
+        if gt is not None:
+            if gt.shape != native_shape:
+                raise ValueError(f"native GT shape mismatch: {sid}")
+            gt = expand_mask(gt, work_scale)
         raw_label = row["gt_raw"].strip().casefold()
         pos, neg = policy["positive"], policy["negative"]
         if set(pos) & set(neg):
@@ -355,9 +399,9 @@ def load_rows(rows, cfg, audit):
         if label == 1 and gt is not None and gt.any() and completeness != "complete":
             if row.get("ignore_mask"):
                 ignored = binary(row["ignore_mask"])
-                if ignored.shape != gt.shape:
+                if ignored.shape != native_shape:
                     raise ValueError("partial GT ignore-mask shape mismatch")
-                partial = (gt, ~ignored)
+                partial = (gt, ~expand_mask(ignored, work_scale))
             status, gt = "excluded", None
             audit.append(
                 {
@@ -387,6 +431,7 @@ def load_rows(rows, cfg, audit):
             gt = None
         identity = (
             digest,
+            hashes.get(row.get("image_float")),
             hashes.get(row.get("mask")),
             hashes.get(row.get("ignore_mask")),
             label,
@@ -411,6 +456,8 @@ def load_rows(rows, cfg, audit):
         row.update(pixel_gt_status=status, label=label)
         raw = norm = pred = None
         kind = row.get("map_kind") or opt["kind"]
+        if work_scale > 1 and kind != "normalized_npy":
+            raise ValueError("upsampled processing requires normalized_npy AD maps")
         ad_started = time.perf_counter()
         geom = read_json(row["geometry"]) if row.get("geometry") else None
         path = row.get("anomaly_map")
@@ -424,6 +471,8 @@ def load_rows(rows, cfg, audit):
                     row.update(lut=name, lut_stats=stats)
                 elif kind == "raw_npy":
                     raw = float_map(path)
+                elif kind == "normalized_npy":
+                    raw = unit_float(path)
                 elif kind == "score_png":
                     png = gray(path)
                     raw = png.astype(np.float32) / np.iinfo(png.dtype).max
@@ -441,8 +490,16 @@ def load_rows(rows, cfg, audit):
                     raw = -raw
             if raw is not None:
                 row["encoded_shape"] = list(raw.shape)
-                raw = align(raw, arr.shape, geom)
+                if kind == "normalized_npy":
+                    if geom:
+                        raise ValueError("normalized_npy expects full-field export without padding/crop geometry")
+                    raw = full_field(raw, native_shape, opt.get("spatial_scale", 1), working_shape)
+                    norm = raw.copy()
+                else:
+                    raw = align(raw, arr.shape, geom)
             if row.get("normalized_map"):
+                if kind == "normalized_npy":
+                    raise ValueError("normalized_npy already provides normalized_map; remove duplicate template")
                 norm = float_map(row["normalized_map"])
                 if (
                     norm.shape != arr.shape
@@ -458,9 +515,12 @@ def load_rows(rows, cfg, audit):
                     or (geom or {}).get("pred_mask_space") == "encoded"
                 ):
                     pred = align(pred, arr.shape, geom, True)
+                pred = expand_mask(pred, work_scale)
             scale = row.get("scale") or opt.get("normalization", "unknown")
             if scale not in ("unknown", "per_image_confirmed", "global_confirmed"):
                 raise ValueError("unknown scale provenance")
+            if kind == "normalized_npy" and row.get("calibration"):
+                raise ValueError("normalized_npy does not accept raw-score calibration; use a confirmed normalized threshold")
             if (
                 raw is not None
                 and row.get("calibration")
@@ -604,7 +664,8 @@ def counts(part):
     sizes = Counter()
     for e in part:
         if e.gt is not None:
-            sizes.update(size_bin(area) for area in labels(e.gt)[1][1:])
+            scale = int(e.row.get("processing_scale", 1))
+            sizes.update(size_bin(area) for area in labels(e.gt[::scale, ::scale])[1][1:])
     return {
         "gt_component_sizes": dict(sizes),
         "images": len(part),
