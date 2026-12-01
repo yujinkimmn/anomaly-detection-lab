@@ -343,11 +343,36 @@ python refinement/csam_void/run.py --data-root /local/captures --ad-model MODEL_
 - `equipment_map`은 lot 디렉터리에서 장비 alias로의 명시 매핑이다. Holdout은 해당 장비와 공유하는 rootlot 전체를 train/val에서 격리한다. Capture resolution은 촬영 간격(µm)이다. 장비별 holdout, resolution별 통계, native pixel 면적을 각각 기록한다.
 - 실제 AD 학습·보정 이력을 알고 있으면 `dataset.provenance.<fold>`에 `ad_run_id,checkpoint_sha256,train_rootlots,calibration_rootlots`를 기입한다. 출처 미확인 결과에는 exploratory 표시가 붙는다. `require_ad_independence: true`는 출처 미확인 fold를 차단한다.
 
-**Heatmap 검증.** `dataset.ad_output.kind`는 `heatmap_lut`, `score_png`, `raw_npy`, `binary_mask`, `visualization`을 받는다. 순수 컬러 PNG는 RGB에서 LUT와 대조한다. `colormap`에 `opencv_jet`, `matplotlib_jet`, 사용자 N×3 uint8 NPY 또는 후보 목록을 지정한다. `color_order`로 RGB/BGR 순서를 선택한다. 기본 허용 색 거리는 0이다. `tolerance`는 RGB 공간의 유클리드 거리, `max_outside_fraction`은 이를 넘는 픽셀 비율이다. 후보 동률, 동일 색상에 대응하는 여러 index, 과도한 색 오차, 명시 geometry 없는 shape 불일치는 기본적으로 차단한다. 순수 LUT 이미지의 양자화 오차가 확인된 경우에만 `tolerance: 2`, `max_outside_fraction: 0`, `allow_adjacent_ties: true`를 선택적으로 사용할 수 있다. 이 옵션은 허용 오차 내의 비정확 색상에서 가장 가까운 두 LUT index가 인접하고 세 번째 동점이 없을 때만 두 index의 평균을 사용한다. 정확히 중복된 LUT 색상과 비인접 동점은 계속 차단하며 `resolved_adjacent`, `unresolved_ambiguous` 비율을 audit 통계에 기록한다. 복원값은 여전히 proxy다. Audit과 manifest에 exact 비율, 거리 분포, 동률 비율, 선택 LUT를 남긴다. 색상만으로 구별할 수 없는 동일 LUT의 범례·오버레이는 생성 측의 pure-heatmap 확인이 필요하다.
+**Heatmap 검증.** `dataset.ad_output.kind`는 `heatmap_lut`, `score_png`, `raw_npy`, `normalized_npy`, `binary_mask`, `visualization`을 받는다. 순수 컬러 PNG는 RGB에서 LUT와 대조한다. `colormap`에 `opencv_jet`, `matplotlib_jet`, 사용자 N×3 uint8 NPY 또는 후보 목록을 지정한다. `color_order`로 RGB/BGR 순서를 선택한다. 기본 허용 색 거리는 0이다. `tolerance`는 RGB 공간의 유클리드 거리, `max_outside_fraction`은 이를 넘는 픽셀 비율이다. 후보 동률, 동일 색상에 대응하는 여러 index, 과도한 색 오차, 명시 geometry 없는 shape 불일치는 기본적으로 차단한다. 순수 LUT 이미지의 양자화 오차가 확인된 경우에만 `tolerance: 2`, `max_outside_fraction: 0`, `allow_adjacent_ties: true`를 선택적으로 사용할 수 있다. 이 옵션은 허용 오차 내의 비정확 색상에서 가장 가까운 두 LUT index가 인접하고 세 번째 동점이 없을 때만 두 index의 평균을 사용한다. 정확히 중복된 LUT 색상과 비인접 동점은 계속 차단하며 `resolved_adjacent`, `unresolved_ambiguous` 비율을 audit 통계에 기록한다. 복원값은 여전히 proxy다. Audit과 manifest에 exact 비율, 거리 분포, 동률 비율, 선택 LUT를 남긴다. 색상만으로 구별할 수 없는 동일 LUT의 범례·오버레이는 생성 측의 pure-heatmap 확인이 필요하다.
 
 `normalization`이 `unknown` 또는 `per_image_confirmed`이면 복원한 LUT index를 이미지 안의 동점 보존 rank로 바꿔 fusion에 사용한다. `--save-maps`로 저장하는 `*_lut_proxy.npy`와 `*_fusion_prior.npy`는 각각 복원 상대 점수와 fusion 입력이다. `global_confirmed`는 사용자가 전역 scale을 확인한 경우에 지정한다. 명시적인 AD threshold 재현에는 해당 scale과 `comparison`(`>` 또는 `>=`)이 필요하다. Proxy ROI는 pixel GT가 있는 validation에서만 정한다. S0의 exact/proxy 구분과 S1-proxy 표시는 결과에 남는다. 원팀 설정으로 고정 비교할 때는 `fixed_s1: {low: ..., high: ..., connectivity: 8}`을 사용할 수 있다. 원팀과의 동일성은 별도 검증 대상이다.
 
 **Raw map과 geometry.** Capture 디렉터리 기준의 `dataset.ad_output.raw_template`로 raw NPY를 우선 탐색할 수 있다. `normalized_map_template`, `pred_mask_template`, `calibration_template`, `geometry_template`도 지원한다. 변수는 `{stem}`, `{chip}`, `{ad_model}`, `{lot_dir}`, `{wafer}`, `{capture_resolution_um}`이다. Raw는 유한한 2D float이며 기본은 high=anomalous다. `polarity: low_anomalous`는 부호를 반전해 사용하므로 threshold와 calibration은 방향 변환 후의 단위를 사용한다. 제공된 normalized map을 우선하고, 없으면 validation raw 1/99 percentile로 범위를 고정한다. Geometry JSON에는 `encoded_shape`, `native_shape`를 H,W로 지정한다. `padding`은 top,bottom,left,right, `crop_yxhw`는 native y,x,height,width다. 패딩 제거 후 crop 위치로 복원하며 외부는 0으로 채운다. Score는 bilinear, binary는 nearest 보간을 쓴다.
+
+**Float NPY 입력 및 4배 해상도 refinement.** [dataset.float.example.yaml](configs/dataset.float.example.yaml)을 참고한다. 기존 PNG/JET 설정은 변경하지 않아도 된다. Float 원본과 AD map은 각각 유한한 2D (H,W) float NPY이며 저장값은 [0,1], high=anomalous, 전체 chip 영역에 동일한 배율로 정렬되어 있어야 한다. 기존 `target/{chip}` PNG와 native GT는 chip 식별 및 원본 좌표·크기 기준으로 유지한다. 예시 저장 경로는 실제 export에 맞춰 capture 디렉터리 기준 template으로 변경한다.
+
+```yaml
+dataset:
+  image_input:
+    kind: float_npy
+    template: target_float/{stem}.npy
+    scale: 4
+  processing_grid: upsampled
+  ad_output:
+    kind: normalized_npy
+    anomaly_map_template: results_{ad_model}/images/target/proc_float/{stem}.npy
+    spatial_scale: 4
+    normalization: unknown
+    allow_proxy: true
+```
+
+- `processing_grid: native`는 float 배열을 area 평균으로 native H,W에 환원한 뒤 refinement를 실행한다. 원본 PNG + normalized_npy map 조합도 가능하다.
+- `processing_grid: upsampled`는 두 float 배열의 배율이 동일하고 1보다 클 때 실제 확대 격자에서 연산한다. 저장된 normalized score를 재양자화하거나 LUT로 복원하지 않는다. 학습 GT는 nearest-neighbor 반복으로 확장하고, validation 선택 및 test 평가에서는 native pixel 블록의 score 최대값과 mask/ROI OR를 사용한다. 따라서 1 native pixel은 여전히 1px 결함이다. OR 환원은 작은 결함 검출을 보존하는 정책이며 FP에도 동일하게 적용한다. 세부 subpixel 경계 정확도를 평가하는 GT는 아니다.
+- `normalization: unknown`은 정규화 범위의 provenance 미확인을 뜻한다. normalized_npy는 제공된 [0,1] 값을 직접 사용한다. 원래 AD mask 또는 확인된 global threshold가 없다면 ROI는 validation-fit score proxy로 표시한다. `global_confirmed`는 실제 전역 scale이 확인된 경우에만 사용한다.
+- 해당 입력 모드는 padding/crop 없이 전체 chip 영역이 정확히 대응하는 export만 지원한다. 원본 H,W와 설정 배율에 맞지 않으면 차단한다. Native AD mask template은 확대 격자에서 nearest-neighbor로 확장된다.
+- 확대 격자의 radius/window/LoG sigma 등은 working-grid pixel 단위이며 native 설정을 물리적으로 동일하게 환산하지 않는다. S14는 synthetic insertion 크기와 provider의 확대 격자 검증이 필요하므로 확대 모드에서 명시적으로 차단한다. 다른 방법의 실데이터 및 속도·메모리는 별도 검증 대상이다. Frozen-run은 입력/격자 설정이 같아야 한다.
+- `--save-maps` 사용 시 기존 score/mask는 working-grid 해상도로 저장하고, 확대 모드에서는 `*_native_score.npy`, `*_native_mask.png`도 추가로 저장한다. HTML gallery는 working grid, 지표는 native grid 기준이다.
+- CLI에서는 `--processing-grid native|upsampled`, `--image-input-kind float_npy`, `--image-template`, `--image-scale 4`, `--ad-output-kind normalized_npy`, `--ad-spatial-scale 4`를 지원한다. AD map 경로 template은 YAML에서 지정한다.
 
 **기존 PaDiM export.** 아래 adapter는 기존 manifest 물리적 행 ID, 실제 원본 경로, split audit, scores의 장비·lot·label을 대조한다. 이동한 파일은 `--root-mapping` JSON으로 명시한다. 기존 lot 필드가 5자리 rootlot과 다르면 `--rootlot-mapping` JSON을 제공한다.
 
