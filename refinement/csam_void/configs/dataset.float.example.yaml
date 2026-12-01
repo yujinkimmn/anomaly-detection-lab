@@ -1,0 +1,19 @@
+# Copy to a local dataset YAML and adjust the paths to your real exports.
+dataset:
+  root: ./captures
+  ad_model: MODEL_NAME
+  capture_resolutions: [100]
+  # Keep the original target/*.png and review/masks/*.png as native-grid anchors.
+  image_input:
+    kind: float_npy
+    template: target_float/{stem}.npy
+    scale: 4
+  processing_grid: upsampled  # native: area-average both float inputs to native H,W
+  gt_policy: {masks_complete: false}
+  ad_output:
+    kind: normalized_npy
+    anomaly_map_template: results_{ad_model}/images/target/proc_float/{stem}.npy
+    spatial_scale: 4
+    normalization: unknown  # use global_confirmed only if export provenance confirms it
+    allow_proxy: true       # validation-fitted ROI if original AD mask/threshold is unavailable
+strict: false
