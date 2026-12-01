@@ -19,7 +19,7 @@ from .data import counts, discover, fold_entries, load_rows
 from .features import contrast, fit_scales
 from .io_utils import Blocked, dump, read_csv, read_json, sha, stable, table
 from .methods.classical import Prediction, roi
-from .metrics import detail_metrics
+from .metrics import detail_metrics, native_prediction
 from .registry import LEARNED, REGISTRY, SWEEP, methods
 from .reporting import build_report, panel
 from .selection import objective, operating, structures, thresholds
@@ -27,6 +27,8 @@ from .selection import objective, operating, structures, thresholds
 
 def preflight(m, parts, cfg, ctx, frozen):
     test, val, train = (parts[k] for k in ("test", "val", "train"))
+    if m == "S14" and cfg["dataset"].get("processing_grid", "native") == "upsampled":
+        raise Blocked("S14 synthetic provider requires native-grid processing; upsampled synthetic calibration is not validated")
     if not test:
         raise Blocked("no test images in selected data")
     fixed = (
@@ -183,7 +185,7 @@ def validate(pred, s):
         or pred.mask.shape != s.image.shape
         or pred.mask.dtype != bool
     ):
-        raise ValueError("method violated native geometry/binary output contract")
+        raise ValueError("method violated working geometry/binary output contract")
     if not np.isfinite(pred.score).all():
         raise ValueError("nonfinite method score")
     return pred
@@ -370,6 +372,9 @@ def evaluate_method(m, parts, cfg, ctx, dest, frozen):
         "baseline_kind": baseline,
         "s1_reproduction": "S1-proxy: original team settings unverified",
         "selection": "validation only",
+        "processing_grid": cfg["dataset"].get("processing_grid", "native"),
+        "evaluation_grid": "native",
+        "native_projection": "max score / any mask per native pixel" if cfg["dataset"].get("processing_grid") == "upsampled" else "identity",
         "seed": cfg["seed"],
         "training_mode": getattr(models[ops[primary]["structure"]], "mode", None),
     }
@@ -451,6 +456,10 @@ def evaluate_method(m, parts, cfg, ctx, dest, frozen):
                             cv2.imencode(".png", pr.mask.astype(np.uint8) * 255)[
                                 1
                             ].tofile(target / (e.sample.id + "_mask.png"))
+                            if int(e.row.get("processing_scale", 1)) > 1:
+                                native = native_prediction(e, pr)
+                                np.save(target / (e.sample.id + "_native_score.npy"), native.score.astype(np.float32))
+                                cv2.imencode(".png", native.mask.astype(np.uint8) * 255)[1].tofile(target / (e.sample.id + "_native_mask.png"))
                 evaluated[key] = met, rows, comps
             met, rows, comps = evaluated[key]
             metrics[op] = met
@@ -717,9 +726,10 @@ def execute(cfg, out, log):
                 ):
                     raise Blocked("test lot used to fit frozen model/threshold")
                 old = read_json(frozen.parent / "config.json")["dataset"]
-                for key in ("ad_model", "ad_output", "ad_run_id"):
-                    if old.get(key) != cfg["dataset"].get(key):
-                        raise Blocked("frozen model AD encoding/version differs")
+                for key in ("ad_model", "ad_output", "ad_run_id", "image_input", "processing_grid"):
+                    default = {} if key == "image_input" else "native" if key == "processing_grid" else None
+                    if old.get(key, default) != cfg["dataset"].get(key, default):
+                        raise Blocked("frozen model AD encoding/version or processing grid differs")
             split_audit[fold] = {s: counts(es) for s, es in parts.items()}
             table(
                 out / fold / "manifest.csv",
