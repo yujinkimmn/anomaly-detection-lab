@@ -338,7 +338,7 @@ python refinement/csam_void/run.py --data-root /local/captures --ad-model MODEL_
 ```
 
 - 원본을 기준으로 같은 디렉터리 범위와 chip 파일명을 매칭한다. 일부만 실험할 때는 `dataset.paths` 또는 반복 `--dataset-path`로 lot/wafer/capture 디렉터리를 지정한다. `--lot`, `--wafer`, `--capture-resolution`도 반복할 수 있다.
-- `gt.csv` 필수 열은 `rootlot,wafer,chip,gt`다. rootlot은 5자리 문자열이며 leading zero를 보존한다. 폴더 이름에서 추측하지 않는다. 매핑과 CSV가 충돌하면 audit에 남긴다. `dataset.split.mapping` 또는 `--split-file`의 `rootlot,split`을 우선하고, 없으면 rootlot 단위로 seed 고정 60/20/20 분할한다.
+- `gt.csv` 필수 열은 `rootlot,wafer,chip,gt`다. rootlot은 영문 대소문자와 숫자로 구성된 5자리 문자열(`[A-Za-z0-9]{5}`)이며 leading zero와 대소문자를 보존한다. 폴더 이름에서 추측하지 않는다. 매핑과 CSV가 충돌하면 audit에 남긴다. `dataset.split.mapping` 또는 `--split-file`의 `rootlot,split`을 우선하고, 없으면 rootlot 단위로 seed 고정 60/20/20 분할한다.
 - Image 평가에는 CSV의 abnormal과 normal을 사용한다. Mask 없는 abnormal도 positive다. Pixel·void 지표 및 학습은 완전히 주석된 abnormal과 confirmed normal에 한정한다. 모순되는 normal mask는 제외하고 strict에서 차단한다. Partial GT는 기본 benchmark에서 제외하며, `ignore_mask_template`이 있으면 알려진 픽셀의 TP/FP/FN을 별도로 집계한다. FPN은 별도 alarm rate와 예측 면적을 기록한다. 확인된 void-free FPN만 `fpn_confirmed_void_free: true`로 학습·평가에 포함할 수 있다.
 - `equipment_map`은 lot 디렉터리에서 장비 alias로의 명시 매핑이다. Holdout은 해당 장비와 공유하는 rootlot 전체를 train/val에서 격리한다. Capture resolution은 촬영 간격(µm)이다. 장비별 holdout, resolution별 통계, native pixel 면적을 각각 기록한다.
 - 실제 AD 학습·보정 이력을 알고 있으면 `dataset.provenance.<fold>`에 `ad_run_id,checkpoint_sha256,train_rootlots,calibration_rootlots`를 기입한다. 출처 미확인 결과에는 exploratory 표시가 붙는다. `require_ad_independence: true`는 출처 미확인 fold를 차단한다.
