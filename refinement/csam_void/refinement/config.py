@@ -1,0 +1,164 @@
+import argparse
+from copy import deepcopy
+from pathlib import Path
+
+import yaml
+
+BASE = Path(__file__).resolve().parents[1]
+
+
+def merge(base, overlay):
+    out = deepcopy(base)
+    for key, value in overlay.items():
+        out[key] = (
+            merge(out[key], value)
+            if isinstance(value, dict) and isinstance(out.get(key), dict)
+            else value
+        )
+    return out
+
+
+def resolve(argv=None):
+    p = argparse.ArgumentParser(
+        description="Run native-grid CSAM void refinement experiments"
+    )
+    p.add_argument("--config", type=Path)
+    p.add_argument("--out", required=True, type=Path)
+    for name in [
+        "methods",
+        "holdout-equipment",
+        "ad-model",
+        "ad-provider-config",
+        "sam-checkpoint",
+        "manifest",
+        "data-root",
+        "split-file",
+        "frozen-run",
+        "heatmap-colormap",
+    ]:
+        p.add_argument("--" + name)
+    for name in ["dataset-path", "lot", "wafer", "capture-resolution"]:
+        p.add_argument("--" + name, action="append")
+    for name in ["seed", "jobs"]:
+        p.add_argument("--" + name, type=int)
+    p.add_argument("--protocol", choices=["pooled", "holdout", "both"])
+    p.add_argument("--device", choices=["cpu", "cuda", "auto"])
+    p.add_argument(
+        "--ad-output-kind",
+        choices=["heatmap_lut", "raw_npy", "score_png", "binary_mask", "visualization"],
+    )
+    p.add_argument("--ad-threshold", type=float)
+    p.add_argument(
+        "--ad-normalization",
+        choices=["unknown", "global_confirmed", "per_image_confirmed"],
+    )
+    p.add_argument("--ad-comparison", choices=[">", ">="])
+    p.add_argument("--masks-complete", action="store_true", default=None)
+    for name in ["save-maps", "allow-heatmap-proxy", "resume", "preflight-only"]:
+        p.add_argument("--" + name, action="store_true", default=None)
+    strict = p.add_mutually_exclusive_group()
+    strict.add_argument("--strict", dest="strict", action="store_true", default=None)
+    strict.add_argument(
+        "--allow-partial", dest="strict", action="store_false", default=None
+    )
+    a = vars(p.parse_args(argv))
+    path, out = a.pop("config"), a.pop("out").resolve()
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) if path else {}
+    cfg = merge(yaml.safe_load((BASE / "configs/default.yaml").read_text()), doc or {})
+    base = path.resolve().parent if path else Path.cwd()
+    ds = cfg["dataset"]
+
+    def absolute(value):
+        return str((base / value).resolve())
+
+    if ds.get("root"):
+        ds["root"] = absolute(ds["root"])
+    if ds.get("paths"):
+        ds["paths"] = [absolute(v) for v in ds["paths"]]
+    for k in (
+        "split_file",
+        "manifest",
+        "frozen_run",
+        "ad_provider_config",
+        "fixture_inventory",
+    ):
+        if cfg.get(k):
+            cfg[k] = absolute(cfg[k])
+    if cfg["sam"].get("checkpoint"):
+        cfg["sam"]["checkpoint"] = absolute(cfg["sam"]["checkpoint"])
+    for key in ("checkpoint", "triplets"):
+        if cfg.get("provider", {}).get(key):
+            cfg["provider"][key] = absolute(cfg["provider"][key])
+    if sum(bool(a[k]) for k in ("manifest", "dataset_path", "data_root")) > 1:
+        raise ValueError("choose one input mode")
+    if any(a[k] for k in ("manifest", "dataset_path", "data_root")):
+        ds.pop("root", None)
+        ds.pop("paths", None)
+        cfg.pop("manifest", None)
+    ds_keys = {
+        "data_root": "root",
+        "dataset_path": "paths",
+        "lot": "lots",
+        "wafer": "wafers",
+        "capture_resolution": "capture_resolutions",
+        "ad_model": "ad_model",
+    }
+    opt_keys = {
+        "ad_output_kind": "kind",
+        "heatmap_colormap": "colormap",
+        "ad_threshold": "threshold",
+        "ad_normalization": "normalization",
+        "ad_comparison": "comparison",
+        "allow_heatmap_proxy": "allow_proxy",
+    }
+    for k, v in a.items():
+        if v is None:
+            continue
+        if k in ds_keys:
+            ds[ds_keys[k]] = v
+        elif k in opt_keys:
+            ds["ad_output"][opt_keys[k]] = v
+        elif k == "masks_complete":
+            ds["gt_policy"]["masks_complete"] = v
+        elif k == "sam_checkpoint":
+            cfg["sam"]["checkpoint"] = str(Path(v).resolve())
+        else:
+            cfg[k] = v
+    if cfg.get("manifest") and (ds.get("root") or ds.get("paths")):
+        raise ValueError("manifest and root/path modes are mutually exclusive")
+    if cfg.get("ad_provider_config"):
+        prov_path = Path(cfg["ad_provider_config"]).resolve()
+        cfg["provider"] = yaml.safe_load(prov_path.read_text(encoding="utf-8"))
+        for k in ("checkpoint", "triplets"):
+            if cfg["provider"].get(k):
+                cfg["provider"][k] = str(
+                    (prov_path.parent / cfg["provider"][k]).resolve()
+                )
+    lut = ds["ad_output"].get("colormap")
+
+    def local_lut(v):
+        return v if v in ("opencv_jet", "matplotlib_jet") else absolute(v)
+
+    ds["ad_output"]["colormap"] = (
+        [local_lut(v) for v in lut] if isinstance(lut, list) else local_lut(lut)
+    )
+    if cfg["protocol"] not in ("pooled", "holdout", "both") or cfg["device"] not in (
+        "cpu",
+        "cuda",
+        "auto",
+    ):
+        raise ValueError("invalid protocol or device")
+    if (
+        cfg["training"]["epochs"] < 1
+        or cfg["training"]["batch"] < 1
+        or cfg["training"]["patience"] < 1
+    ):
+        raise ValueError("training epochs, batch and patience must be positive")
+    if (
+        not 0 <= ds["ad_output"].get("max_outside_fraction", 0) < 1
+        or ds["ad_output"].get("tolerance", 0) < 0
+    ):
+        raise ValueError("invalid LUT tolerance or outside fraction")
+    if cfg["jobs"] < 1 or cfg["search"]["budget"] < 1 or cfg["training"]["trials"] < 1:
+        raise ValueError("jobs and search budgets must be positive")
+    return cfg, out
