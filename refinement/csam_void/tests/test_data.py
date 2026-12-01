@@ -141,6 +141,41 @@ class Dataset(unittest.TestCase):
             discover(cfg, audit)
             self.assertTrue(any(a["severity"] == "fatal" for a in audit))
 
+    def test_alphanumeric_rootlot_discovery_and_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = deepcopy(self.config)
+            cfg["dataset"]["root"] = tmp
+            cap = Path(tmp) / "alias/02/100"
+            chip = "chip_X01_Y2.png"
+            write_png(cap / "target" / chip, np.ones((4, 7), np.uint8))
+            review = cap / "review/gt.csv"
+            review.parent.mkdir()
+            for rootlot in ("0aB01", "AB123", "00123"):
+                with self.subTest(rootlot=rootlot):
+                    review.write_text(
+                        f"rootlot,wafer,chip,gt\n{rootlot},02,{chip},normal\n",
+                        encoding="utf-8",
+                    )
+                    audit = []
+                    rows = discover(cfg, audit)
+                    self.assertEqual(len(rows), 1)
+                    self.assertEqual(rows[0]["rootlot"], rootlot)
+                    self.assertFalse(any(a["severity"] == "fatal" for a in audit))
+                    entries, _ = load_rows(rows, cfg, [])
+                    self.assertEqual(entries[0].row["rootlot"], rootlot)
+                    invalid = dict(rows[0], rootlot="AB-12")
+                    with self.assertRaisesRegex(ValueError, "invalid rootlot"):
+                        load_rows([invalid], cfg, [])
+            for rootlot in ("AB-12", "AB1234", "AB12"):
+                with self.subTest(invalid_rootlot=rootlot):
+                    review.write_text(
+                        f"rootlot,wafer,chip,gt\n{rootlot},02,{chip},normal\n",
+                        encoding="utf-8",
+                    )
+                    audit = []
+                    self.assertEqual(discover(cfg, audit), [])
+                    self.assertTrue(any(a["severity"] == "fatal" for a in audit))
+
     def test_partial_masks_and_binary_encoding(self):
         row = discover(self.config, [])[1]
         row["mask_completeness"] = "partial"
