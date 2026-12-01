@@ -45,8 +45,13 @@ def resolve(argv=None):
     p.add_argument("--device", choices=["cpu", "cuda", "auto"])
     p.add_argument(
         "--ad-output-kind",
-        choices=["heatmap_lut", "raw_npy", "score_png", "binary_mask", "visualization"],
+        choices=["heatmap_lut", "raw_npy", "normalized_npy", "score_png", "binary_mask", "visualization"],
     )
+    p.add_argument("--processing-grid", choices=["native", "upsampled"])
+    p.add_argument("--image-input-kind", choices=["png", "float_npy"])
+    p.add_argument("--image-template")
+    p.add_argument("--image-scale", type=int)
+    p.add_argument("--ad-spatial-scale", type=int)
     p.add_argument("--ad-threshold", type=float)
     p.add_argument(
         "--ad-normalization",
@@ -102,6 +107,7 @@ def resolve(argv=None):
         "wafer": "wafers",
         "capture_resolution": "capture_resolutions",
         "ad_model": "ad_model",
+        "processing_grid": "processing_grid",
     }
     opt_keys = {
         "ad_output_kind": "kind",
@@ -110,7 +116,9 @@ def resolve(argv=None):
         "ad_normalization": "normalization",
         "ad_comparison": "comparison",
         "allow_heatmap_proxy": "allow_proxy",
+        "ad_spatial_scale": "spatial_scale",
     }
+    image_keys = {"image_input_kind": "kind", "image_template": "template", "image_scale": "scale"}
     for k, v in a.items():
         if v is None:
             continue
@@ -118,6 +126,8 @@ def resolve(argv=None):
             ds[ds_keys[k]] = v
         elif k in opt_keys:
             ds["ad_output"][opt_keys[k]] = v
+        elif k in image_keys:
+            ds.setdefault("image_input", {})[image_keys[k]] = v
         elif k == "masks_complete":
             ds["gt_policy"]["masks_complete"] = v
         elif k == "sam_checkpoint":
@@ -126,6 +136,26 @@ def resolve(argv=None):
             cfg[k] = v
     if cfg.get("manifest") and (ds.get("root") or ds.get("paths")):
         raise ValueError("manifest and root/path modes are mutually exclusive")
+    image_input = ds.get("image_input", {})
+    image_kind = image_input.get("kind", "png")
+    image_scale = image_input.get("scale", 1)
+    ad_scale = ds["ad_output"].get("spatial_scale", 1)
+    ad_kind = ds["ad_output"]["kind"]
+    grid = ds.get("processing_grid", "native")
+    if image_kind not in ("png", "float_npy") or grid not in ("native", "upsampled"):
+        raise ValueError("invalid image_input.kind or processing_grid")
+    if any(type(s) is not int or s < 1 for s in (image_scale, ad_scale)):
+        raise ValueError("image/ad spatial scales must be positive integers")
+    if image_kind == "png" and image_scale != 1:
+        raise ValueError("PNG input requires image scale 1")
+    if image_kind == "float_npy" and not cfg.get("manifest") and not image_input.get("template"):
+        raise ValueError("float_npy requires dataset.image_input.template")
+    if ad_scale != 1 and ad_kind != "normalized_npy":
+        raise ValueError("AD spatial_scale is supported for normalized_npy only")
+    if ad_kind == "normalized_npy" and any(ds["ad_output"].get(k) for k in ("raw_template", "normalized_map_template", "calibration_template", "geometry_template")):
+        raise ValueError("normalized_npy expects a single full-field normalized AD map; remove raw/normalized/calibration/geometry templates")
+    if grid == "upsampled" and (image_kind != "float_npy" or image_scale <= 1 or ad_kind != "normalized_npy" or ad_scale != image_scale):
+        raise ValueError("upsampled grid requires float_npy image and normalized_npy AD map with matching scales > 1")
     if cfg.get("ad_provider_config"):
         prov_path = Path(cfg["ad_provider_config"]).resolve()
         cfg["provider"] = yaml.safe_load(prov_path.read_text(encoding="utf-8"))
