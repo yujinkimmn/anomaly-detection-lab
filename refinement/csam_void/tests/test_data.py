@@ -1,0 +1,254 @@
+import tempfile
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+import numpy as np
+
+from refinement.config import resolve
+from refinement.data import (
+    align,
+    binary,
+    discover,
+    float_map,
+    fold_entries,
+    gray,
+    load_rows,
+    normalize,
+)
+from refinement.heatmap import DecodeError, decode, palette
+from refinement.io_utils import table
+from tools.make_demo import make, write_png
+from tools.prepare_ad_manifest import convert
+
+
+class Dataset(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.demo = Path(cls.temp.name) / "fixture unicode 공백"
+        cls.yaml = make(cls.demo, False)
+        cls.config, _ = resolve(["--config", str(cls.yaml), "--out", cls.temp.name])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def test_scope_filters_and_equivalent_cli(self):
+        cfg = deepcopy(self.config)
+        cfg["dataset"]["capture_resolutions"] = ["100"]
+        rows = discover(cfg, [])
+        paths = [
+            str(self.demo / "captures" / "DEMO-0"),
+            str(self.demo / "captures" / "DEMO-0/01/100"),
+        ]
+        limited, _ = resolve(
+            [
+                "--config",
+                str(self.yaml),
+                "--dataset-path",
+                paths[0],
+                "--dataset-path",
+                paths[1],
+                "--capture-resolution",
+                "100",
+                "--out",
+                self.temp.name,
+            ]
+        )
+        self.assertEqual(
+            discover(limited, []), [r for r in rows if r["lot_dir"] == "DEMO-0"]
+        )
+        cli, _ = resolve(
+            [
+                "--data-root",
+                str(self.demo / "captures"),
+                "--ad-model",
+                "demoAD",
+                "--capture-resolution",
+                "100",
+                "--out",
+                self.temp.name,
+            ]
+        )
+        self.assertEqual(
+            [r["sample_id"] for r in discover(cli, [])], [r["sample_id"] for r in rows]
+        )
+        self.assertEqual(len({r["sample_id"] for r in rows}), 42)
+        self.assertTrue(all(r["equipment"] not in ("100", "50") for r in rows))
+
+    def test_gt_subset_and_split(self):
+        rows = discover(self.config, [])
+        entries, _ = load_rows(rows, self.config, [])
+        self.assertEqual(len(entries), 49)
+        self.assertEqual(sum(e.label == 1 and e.gt is None for e in entries), 7)
+        self.assertEqual(sum(e.label == -1 and e.gt is None for e in entries), 14)
+        parts = fold_entries(entries, self.config)
+        sets = [{e.row["rootlot"] for e in v} for v in parts.values()]
+        self.assertFalse(sets[0] & sets[1] or sets[1] & sets[2] or sets[0] & sets[2])
+        self.assertIn("00001", sets[0])
+        hold = fold_entries(entries, self.config, "demo-A")
+        testlots = {e.row["rootlot"] for e in hold["test"]}
+        self.assertFalse(
+            any(e.row["rootlot"] in testlots for e in hold["train"] + hold["val"])
+        )
+        self.assertTrue(all(e.row["equipment"] == "demo-A" for e in hold["test"]))
+
+    def test_leakage_duplicates_and_conflicts(self):
+        rows = discover(self.config, [])
+        entries, _ = load_rows(rows, self.config, [])
+        entries[0].row["split"] = "test"
+        with self.assertRaisesRegex(ValueError, "leakage"):
+            fold_entries(entries, self.config)
+        bad = deepcopy(rows[0])
+        bad["sample_id"] = "unique"
+        with self.assertRaisesRegex(ValueError, "duplicate image"):
+            load_rows([rows[0], bad], self.config, [])
+        row = deepcopy(rows[1])
+        row.pop("label")
+        row["gt_raw"] = "normal"
+        audit = []
+        e = load_rows([row], self.config, audit)[0][0]
+        self.assertIsNone(e.gt)
+        self.assertEqual(e.row["pixel_gt_status"], "conflict")
+        self.assertEqual(audit[0]["severity"], "error")
+
+    def test_bom_orphans_and_ambiguous_join(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = deepcopy(self.config)
+            cap = Path(tmp) / "alias/02/100"
+            cfg["dataset"]["root"] = tmp
+            chip = "chip_X01_Y2.png"
+            write_png(cap / "target" / chip, np.ones((4, 7), np.uint8))
+            review = cap / "review/gt.csv"
+            review.parent.mkdir()
+            review.write_text(
+                " rootlot ,wafer,chip,gt\n00007,02,"
+                + chip
+                + ", abnormal \n00007,02,orphan.png,normal\n",
+                encoding="utf-8-sig",
+            )
+            audit = []
+            rows = discover(cfg, audit)
+            self.assertEqual(
+                (rows[0]["rootlot"], rows[0]["wafer"], rows[0]["gt_raw"]),
+                ("00007", "02", "abnormal"),
+            )
+            self.assertTrue(any("orphan" in a["issue"] for a in audit))
+            with review.open("a") as f:
+                f.write("00007,2," + chip + ",normal\n")
+            audit = []
+            discover(cfg, audit)
+            self.assertTrue(any(a["severity"] == "fatal" for a in audit))
+
+    def test_partial_masks_and_binary_encoding(self):
+        row = discover(self.config, [])[1]
+        row["mask_completeness"] = "partial"
+        row["ignore_mask"] = row["mask"]
+        entry = load_rows([row], self.config, [])[0][0]
+        self.assertIsNone(entry.gt)
+        self.assertIsNotNone(entry.partial)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "bad.png"
+            write_png(p, np.full((3, 4), 17, np.uint8))
+            with self.assertRaises(ValueError):
+                binary(p)
+            write_png(p, np.zeros((3, 4, 3), np.uint8))
+            with self.assertRaises(ValueError):
+                gray(p)
+
+    def test_lut_exact_tolerant_tie_and_overlay(self):
+        lut = palette("opencv_jet")
+        rgb = lut.reshape(16, 16, 3)
+        values, name, stats = decode(
+            rgb, {"colormap": ["opencv_jet", "matplotlib_jet"]}
+        )
+        np.testing.assert_allclose(values, np.arange(256).reshape(16, 16) / 255)
+        self.assertEqual(stats[name]["exact"], 1)
+        reverse, _, _ = decode(rgb[..., ::-1], {"color_order": "BGR"})
+        np.testing.assert_equal(reverse, values)
+        changed = rgb.copy()
+        changed[0, 0, 1] += 1
+        with self.assertRaises(DecodeError):
+            decode(changed, {})
+        self.assertLess(decode(changed, {"tolerance": 1})[2][name]["exact"], 1)
+        with self.assertRaises(DecodeError):
+            decode(np.zeros_like(rgb), {})
+        with self.assertRaisesRegex(DecodeError, "ambiguous LUT"):
+            decode(rgb, {"colormap": [name, name]})
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "palette.npy"
+            np.save(p, np.array([[0, 0, 0], [0, 0, 0], [1, 2, 3]], np.uint8))
+            with self.assertRaises(DecodeError):
+                decode(np.zeros((1, 1, 3), np.uint8), {"colormap": str(p)})
+
+    def test_geometry_calibration_and_finite(self):
+        raw = np.arange(24, dtype=np.float32).reshape(4, 6)
+        with self.assertRaises(ValueError):
+            align(raw, (6, 4), None)
+        geom = {
+            "encoded_shape": [4, 6],
+            "native_shape": [2, 4],
+            "padding": [1, 1, 1, 1],
+        }
+        np.testing.assert_equal(align(raw, (2, 4), geom), raw[1:-1, 1:-1])
+        np.testing.assert_equal(
+            align(raw > 12, (2, 4), geom, True), raw[1:-1, 1:-1] > 12
+        )
+        for lo, hi in [(1, 1), (0, 2)]:
+            n = normalize(
+                np.array([0, 1, 2], np.float32),
+                {"pixel_threshold": 1, "pixel_min": lo, "pixel_max": hi},
+            )
+            np.testing.assert_equal(n, [0, 0.5, 1])
+            np.testing.assert_equal(n > 0.5, [False, False, True])
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "bad.npy"
+            np.save(p, np.array([[np.inf]]))
+            with self.assertRaises(ValueError):
+                float_map(p)
+
+    def test_legacy_ad_adapter(self):
+        from refinement.io_utils import dump
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            exp = d / "PaDiM"
+            img = d / "01" / "original.png"
+            write_png(img, np.arange(6, dtype=np.uint8).reshape(2, 3))
+            item = {
+                "image": str(img),
+                "mask": "",
+                "label": "0",
+                "split": "test",
+                "equipment": "a",
+                "lot": "00009",
+                "wafer": "01",
+            }
+            table(d / "src.csv", [item])
+            member = dict(item, id="2", image="Z:/old/01/original.png")
+            dump(d / "audit.json", {"test": [member]})
+            table(exp / "test/scores.csv", [dict(member, prediction="0")])
+            raw = np.arange(6, dtype=np.float32).reshape(2, 3)
+            np.save(exp / "test/2.npy", raw)
+            dump(
+                exp / "threshold.json",
+                {"pixel_threshold": 2, "pixel_min": 0, "pixel_max": 5},
+            )
+            rows = convert(d / "src.csv", exp, d / "audit.json", {"Z:/old": tmp})
+            e = load_rows(rows, self.config, [])[0][0]
+            np.testing.assert_equal(e.sample.pred_mask, raw > 2)
+            norm = np.full_like(raw, 0.5)
+            np.save(exp / "test/2_normalized.npy", norm)
+            self.assertFalse(
+                load_rows(
+                    convert(d / "src.csv", exp, d / "audit.json", {"Z:/old": tmp}),
+                    self.config,
+                    [],
+                )[0][0].sample.pred_mask.any()
+            )
+            table(
+                exp / "test/scores.csv", [dict(member, image="wrong", prediction="0")]
+            )
+            with self.assertRaisesRegex(ValueError, "mismatch"):
+                convert(d / "src.csv", exp, d / "audit.json", {"Z:/old": tmp})

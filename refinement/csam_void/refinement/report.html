@@ -1,0 +1,49 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSAM void refinement · experiment comparison</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.5 system-ui,sans-serif;color:#193644;background:#fafbf9;margin:auto;max-width:1600px;padding:2rem}
+h1,h2,h3{line-height:1.2}h1{font-size:2.4rem}nav,a{color:#155c70}label{display:inline-grid;gap:2px;margin:.3rem .6rem .3rem 0}
+select{background:white;border:1px solid #9bb4b8;border-radius:4px;padding:.45rem}table{border-collapse:collapse;width:100%;background:white;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:.4rem .65rem;border-bottom:1px solid #d9e2e2;vertical-align:top}th:first-child,td:first-child{text-align:left}
+th{background:#e8efee}.scroll,.strip{overflow:auto}.strip{display:flex;gap:1rem;background:#eff3f3;padding:1rem}.strip img{image-rendering:pixelated;max-width:none}
+figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;flex-wrap:wrap}canvas{background:white;max-width:100%}summary{padding:.5rem;cursor:pointer}p{max-width:100ch}.note{color:#44616a}
+</style><main><h1>CSAM void segmentation refinement</h1><nav>@@LINKS@@</nav>
+<h2>Comparison</h2><p>Training uses train rootlots. Operating points are selected on validation, then frozen for test. The primary budget is @@BUDGET@@ unmatched components per pixel-evaluated image. Selection prioritizes 1–4 px recall, overall void recall, Dice, then lower FP. With no tiny GT it uses overall recall. Reusing validation for calibration and tuning can overfit.</p>
+<div id="filters"></div><p class="note">Size filters restrict GT count, void recall and ROI coverage. Other columns describe the whole cohort. Deltas use each baseline’s primary point on the same split. N/A indicates an undefined or unmeasured quantity.</p>
+<div class="scroll"><table><thead id="head"></thead><tbody id="metrics"></tbody></table></div>
+<div class="charts"><figure><figcaption>Void recall vs FP components / image</figcaption><canvas id="rec" width="490" height="225"></canvas></figure>
+<figure><figcaption>Dice vs FP components / image</figcaption><canvas id="dice" width="490" height="225"></canvas></figure></div>
+<h2>Execution status</h2><table><thead><tr><th>Fold<th>Method<th>Status<th>Reason</tr></thead><tbody>@@STATUS@@</tbody></table>
+<details><summary>Validation trials and full numerical results</summary><ul>@@ARTIFACTS@@</ul></details>
+<h2>Changes from baseline</h2><div class="scroll"><table><thead><tr><th>Test fold<th>Baseline<th>Method<th>Retained<th>Lost<th>New<th>Missed by both<th>Δ FP components<th>Merges<th>Splits</tr></thead><tbody>@@PAIRED@@</tbody></table></div>
+<h2>Paired test chips</h2><p>Each case shows the same native pixels for all successful methods. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. PNGs use integer zoom. Counts below are unique chips per case type across paired comparisons.</p>
+@@GALLERY@@</main>
+<script id="data" type="application/json">@@ROWS@@</script>
+<script>
+const rows=JSON.parse(document.getElementById('data').textContent), filters={};
+const options={split:['test','val'],fold:[],method:[],equipment:[],size:[],operating_point:['Primary']};
+for(const [k,initial] of Object.entries(options)){
+ const lab=document.createElement('label'), sel=document.createElement('select');
+ lab.textContent=k.replace('_',' ');sel.setAttribute('aria-label',lab.textContent);let vals=[...new Set([...initial,...rows.map(r=>r[k])])];
+ if(['fold','method','equipment','size','operating_point'].includes(k)) vals=[...new Set([...(k==='operating_point'?['Primary','All']:['All']),...vals])];
+ for(const v of vals)sel.add(new Option(v,v)); filters[k]=sel;lab.append(sel);document.getElementById('filters').append(lab);sel.onchange=render;
+}
+const cols={fold:'Fold',baseline_label:'Method',operating_point:'Operating point',feasible:'Feasible',n_image:'Image N',n_pixel:'Pixel N',gt_components:'GT voids',void_recall:'Void recall',fp_per_image:'FP / image',dice:'Dice',delta0:'Δ Dice S0',delta1:'Δ Dice S1',iou:'IoU',image_recall:'Image recall',image_fpr:'Image FPR',pixel_ap:'Pixel AP',roi_coverage:'ROI coverage',feature_refine_ms_median:'Feature + refine ms (p50)',feature_refine_ms_p95:'Feature + refine ms (p95)',method_ms_median:'Warm features ms',with_load_ms_median:'With load ms',annotation_coverage:'Annotation coverage',precision:'Pixel precision',recall:'Pixel recall',aupro:'AUPRO',pixel_auroc:'Pixel AUROC',void_f1:'Void F1',tolerant_recall:'Recall ≤1 px',iou10_recall:'Recall IoU ≥.1',iou50_recall:'Recall IoU ≥.5',roi_component_coverage:'ROI component coverage',normal_fp_per_image:'Normal FP/image',defect_fp_per_image:'Defect FP/image',fpn_alarm_rate:'FPN alarm rate',area_mae:'Area MAE (px)',centroid_median:'Centroid p50 (px)'};
+const header=document.createElement('tr'); for(const t of Object.values(cols)){let c=document.createElement('th');c.textContent=t;header.append(c)}document.getElementById('head').append(header);
+function plot(id,data,key){
+ const c=document.getElementById(id).getContext('2d');c.clearRect(0,0,490,225);
+ const pts=data.filter(r=>r[key]!=null&&r.fp_per_image!=null),xmax=Math.max(1,...pts.map(r=>r.fp_per_image));
+ c.strokeStyle='#66838a';c.beginPath();c.moveTo(28,12);c.lineTo(28,192);c.lineTo(466,192);c.stroke();
+ c.fillStyle='#365561';c.fillText('1',10,18);c.fillText('0',12,194);c.fillText(xmax.toFixed(2)+' FP/image',384,214);
+ for(const r of pts){const x=28+420*r.fp_per_image/xmax,y=192-173*r[key];c.fillStyle='hsl('+((+r.method.slice(1))*47%360)+' 54% 35%)';c.beginPath();c.arc(x,y,3.5,0,7);c.fill();c.fillText(r.method,x+4,y-3);}
+}
+function render(){
+ const data=rows.filter(r=>Object.entries(filters).every(([k,s])=>s.value==='Primary'?r.primary:s.value==='All'?(k==='size'||k==='equipment'?r[k]==='All':true):r[k]===s.value));
+ const body=document.getElementById('metrics');body.replaceChildren();
+ for(const r of data){const tr=document.createElement('tr');tr.title=r.generalization+' · '+r.baseline_kind;
+ for(const k of Object.keys(cols)){let v=r[k];if(k.startsWith('delta')){let b=rows.find(a=>a.primary&&a.method==='S'+k.slice(-1)&&['fold','split','size','equipment'].every(f=>a[f]===r[f]));v=b&&b.dice!=null&&r.dice!=null?r.dice-b.dice:null}
+ const td=document.createElement('td');td.textContent=v==null?'N/A':typeof v==='number'&&!Number.isInteger(v)?v.toFixed(3):String(v);tr.append(td)}body.append(tr)}
+ plot('rec',data,'void_recall');plot('dice',data,'dice');
+}render();
+document.querySelectorAll('.strip img').forEach(im=>{const zoom=()=>{im.style.width=im.naturalWidth*Math.max(1,Math.min(6,Math.ceil(125/im.naturalHeight)))+'px'};im.onload=zoom;if(im.complete)zoom()});
+</script></html>

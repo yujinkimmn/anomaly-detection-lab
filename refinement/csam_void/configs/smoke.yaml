@@ -1,0 +1,10 @@
+device: cpu
+strict: false
+jobs: 1
+search:
+  budget: 1
+  thresholds: [0.35, 0.65]
+  quantiles: [90]
+training: {trials: 1, epochs: 2, patience: 2, batch: 4, blocks: 2, trees: 8, synthetic_per_normal: 2}
+bootstrap: 8
+gallery_limit: 4

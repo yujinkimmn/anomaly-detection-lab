@@ -1,0 +1,13 @@
+# Relative paths are resolved beside this YAML. Copy outside the repository.
+dataset:
+  root: ./captures
+  ad_model: MODEL_NAME
+  capture_resolutions: [100]
+  # Set true only after confirming nonempty review masks are complete annotations.
+  gt_policy: {masks_complete: false}
+  ad_output: {kind: heatmap_lut, colormap: opencv_jet, normalization: unknown, allow_proxy: true}
+  # equipment_map: {LOT_DIRECTORY: EQUIPMENT_ALIAS}
+  # rootlot_map: {LOT_DIRECTORY: '00001'}
+  # split: {mapping: {'00001': train, '00002': val, '00003': test}}
+# Optional external methods are listed as blocked until configured.
+strict: false

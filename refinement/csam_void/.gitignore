@@ -1,0 +1,14 @@
+.venv*/
+results*/
+datasets*/
+checkpoints*/
+local*/
+demo*/
+dataset.yaml
+*.npy
+*.npz
+*.png
+*.tif*
+*.csv
+*.pth
+*.pt
