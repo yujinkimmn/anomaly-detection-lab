@@ -217,6 +217,26 @@ class Dataset(unittest.TestCase):
             with self.assertRaises(DecodeError):
                 decode(np.zeros((1, 1, 3), np.uint8), {"colormap": str(p)})
 
+    def test_opt_in_adjacent_heatmap_ties(self):
+        lut = palette("opencv_jet")
+        rgb = np.array([[[0, 0, 130]]], dtype=np.uint8)
+        self.assertEqual(lut[0].tolist(), [0, 0, 128])
+        self.assertEqual(lut[1].tolist(), [0, 0, 132])
+        with self.assertRaises(DecodeError):
+            decode(rgb, {"tolerance": 2})
+        opts = {"tolerance": 2, "allow_adjacent_ties": True}
+        values, name, stats = decode(rgb, opts)
+        np.testing.assert_allclose(values, [[0.5 / 255]])
+        self.assertEqual(stats[name]["resolved_adjacent"], 1)
+        self.assertEqual(stats[name]["unresolved_ambiguous"], 0)
+        with self.assertRaises(DecodeError):
+            decode(rgb, dict(opts, tolerance=1))
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "nonadjacent.npy"
+            np.save(p, np.array([[0, 0, 128], [255, 0, 0], [0, 0, 132]], np.uint8))
+            with self.assertRaises(DecodeError):
+                decode(rgb, dict(opts, colormap=str(p)))
+
     def test_geometry_calibration_and_finite(self):
         raw = np.arange(24, dtype=np.float32).reshape(4, 6)
         with self.assertRaises(ValueError):
