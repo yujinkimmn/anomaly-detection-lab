@@ -237,6 +237,69 @@ class Dataset(unittest.TestCase):
             with self.assertRaises(DecodeError):
                 decode(rgb, dict(opts, colormap=str(p)))
 
+    def test_float_npy_native_and_upsampled_grids(self):
+        from refinement.metrics import basic, native_prediction
+        from refinement.methods.classical import Prediction
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = deepcopy(self.config)
+            cap = Path(tmp) / "alias/02/100"
+            chip = "chip_X01_Y2.png"
+            stem = Path(chip).stem
+            native = np.arange(12, dtype=np.uint8).reshape(3, 4)
+            gt = np.zeros((3, 4), np.uint8)
+            gt[1, 2] = 255
+            write_png(cap / "target" / chip, native)
+            write_png(cap / "review/masks" / chip, gt)
+            (cap / "review/gt.csv").write_text(
+                f"rootlot,wafer,chip,gt\nAB123,02,{chip},abnormal\n",
+                encoding="utf-8",
+            )
+            work = np.linspace(0, 1, 12 * 16, dtype=np.float32).reshape(12, 16)
+            image_path = cap / "target_float" / (stem + ".npy")
+            image_path.parent.mkdir()
+            np.save(image_path, work)
+            map_path = cap / "results_demoAD/images/target/proc" / (stem + ".npy")
+            map_path.parent.mkdir(parents=True)
+            np.save(map_path, work)
+            ds = cfg["dataset"]
+            ds["root"] = tmp
+            ds["ad_model"] = "demoAD"
+            ds["image_input"] = {"kind": "float_npy", "scale": 4, "template": "target_float/{stem}.npy"}
+            ds["ad_output"].update(kind="normalized_npy", spatial_scale=4)
+            ds["gt_policy"]["masks_complete"] = True
+            for grid in ("native", "upsampled"):
+                with self.subTest(grid=grid):
+                    ds["processing_grid"] = grid
+                    rows = discover(cfg, [])
+                    entries, hashes = load_rows(rows, cfg, [])
+                    e = entries[0]
+                    self.assertIn(str(image_path), hashes)
+                    self.assertIn(str(map_path), hashes)
+                    if grid == "native":
+                        expected = work.reshape(3, 4, 4, 4).mean(axis=(1, 3))
+                        np.testing.assert_allclose(e.sample.image, expected, atol=1e-7)
+                        np.testing.assert_allclose(e.sample.normalized_map, expected, atol=1e-7)
+                        self.assertEqual(int(e.gt.sum()), 1)
+                    else:
+                        np.testing.assert_array_equal(e.sample.image, work)
+                        np.testing.assert_array_equal(e.sample.normalized_map, work)
+                        self.assertEqual(int(e.gt.sum()), 16)
+                        mask = np.zeros_like(e.gt)
+                        mask[7, 11] = True
+                        pred = Prediction(work, mask)
+                        projected = native_prediction(e, pred)
+                        self.assertEqual(projected.mask.shape, (3, 4))
+                        self.assertEqual(int(projected.mask.sum()), 1)
+                        self.assertTrue(projected.mask[1, 2])
+                        row, _ = basic(e, pred)
+                        self.assertEqual((row["tp"], row["fp"], row["fn"], row["tiny"]), (1, 0, 0, 1))
+            np.save(map_path, np.full_like(work, 1.1))
+            audit = []
+            entries, _ = load_rows(discover(cfg, []), cfg, audit)
+            self.assertIsNone(entries[0].sample.normalized_map)
+            self.assertTrue(any("in [0,1]" in a["issue"] for a in audit))
+
     def test_geometry_calibration_and_finite(self):
         raw = np.arange(24, dtype=np.float32).reshape(4, 6)
         with self.assertRaises(ValueError):
