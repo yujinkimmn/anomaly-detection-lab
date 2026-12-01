@@ -193,9 +193,9 @@ def discover(cfg, audit):
         groups = {r["rootlot"] for r in review if r["rootlot"] or mapping is None}
         if mapping is not None:
             groups.add(str(mapping))
-        if len(groups) != 1 or not re.fullmatch(r"[0-9]{5}", next(iter(groups), "")):
+        if len(groups) != 1 or not re.fullmatch(r"[A-Za-z0-9]{5}", next(iter(groups), "")):
             issue(
-                "missing/conflicting five-digit rootlot; supply rootlot_map or correct review",
+                "missing/conflicting five-character alphanumeric rootlot; supply rootlot_map or correct review",
                 severity="fatal",
             )
             continue
@@ -314,8 +314,8 @@ def load_rows(rows, cfg, audit):
         ):
             raise ValueError(f"unsafe or duplicate sample_id: {sid}")
         ids.add((fold, sid))
-        if not re.fullmatch(r"[0-9]{5}", row["rootlot"]):
-            raise ValueError("invalid rootlot; explicit five-digit mapping required")
+        if not re.fullmatch(r"[A-Za-z0-9]{5}", row["rootlot"]):
+            raise ValueError("invalid rootlot; expected five alphanumeric characters")
         if row["lot_dir"] in groups and groups[row["lot_dir"]] != row["rootlot"]:
             raise ValueError("lot directory has conflicting rootlots")
         groups[row["lot_dir"]] = row["rootlot"]
