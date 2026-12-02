@@ -11,6 +11,7 @@ import numpy as np
 
 from .io_utils import Blocked, read_csv, read_json, table
 from .methods.classical import roi
+from .metrics import native_prediction, native_gt
 
 
 def png(path, arr):
@@ -57,6 +58,39 @@ def panel(dest, e, p, ctx):
         overlay[~p.mask & e.gt] = (255, 180, 30)
         panes.append(overlay)
     png(dest / (s.id + ".png"), np.hstack(panes))
+    # Native visualization uses exactly the same projection as metric evaluation.
+    scale = int(e.row.get("processing_scale", 1))
+    if scale > 1:
+        native = native_prediction(e, p)
+        gt = native_gt(e, e.gt)
+        h, w = native.mask.shape
+        base = cv2.resize(gray, (w, h), interpolation=cv2.INTER_AREA)
+        folder = common / "native"
+        if not (folder / "original.png").is_file():
+            png(folder / "original.png", base)
+            if gt is not None:
+                png(folder / "gt.png", gt.astype(np.uint8) * 255)
+            if s.normalized_map is not None:
+                prior = s.normalized_map.reshape(h, scale, w, scale).max(axis=(1, 3))
+                png(folder / "prior.png", cv2.applyColorMap(
+                    (prior.clip(0, 1) * 255).astype(np.uint8), cv2.COLORMAP_VIRIDIS))
+            try:
+                region = roi(s, ctx).reshape(h, scale, w, scale).max(axis=(1, 3))
+                png(folder / "ad_roi.png", region.astype(np.uint8) * 255)
+            except Blocked:
+                pass
+        score = cv2.applyColorMap(
+            (native.score.clip(0, ceiling) * (255 / ceiling)).astype(np.uint8),
+            cv2.COLORMAP_VIRIDIS)
+        binary = cv2.cvtColor(native.mask.astype(np.uint8) * 255, cv2.COLOR_GRAY2BGR)
+        panes = [score, binary]
+        if gt is not None:
+            overlay = cv2.cvtColor(base // 2, cv2.COLOR_GRAY2BGR)
+            overlay[native.mask & gt] = (75, 220, 40)
+            overlay[native.mask & ~gt] = (40, 50, 255)
+            overlay[~native.mask & gt] = (255, 180, 30)
+            panes.append(overlay)
+        png(dest.parent / "native_panels" / (s.id + ".png"), np.hstack(panes))
 
 
 def case_dice(row):
@@ -160,48 +194,87 @@ def comparison(out, fold, methods):
 
 def gallery(out, fold, methods, limit, prefix):
     rows, groups = comparison(out, fold, methods)
-    chosen = list(
-        dict.fromkeys(
-            [min(ids) for ids in groups.values() if ids] + [r[0] for r in rows]
-        )
-    )[:limit]
+    representatives = list(dict.fromkeys(min(ids) for ids in groups.values() if ids))
+    rank = {sid: i for i, sid in enumerate(representatives)}
+    rows.sort(key=lambda item: (rank.get(item[0], len(rank)), item[0]))
+    manifest = out / fold / "manifest.csv"
+    meta = {r.get("sample_id", r.get("id")): r for r in read_csv(manifest)} if manifest.is_file() else {}
     content = []
     for sid, r, cats in rows:
-        if sid not in chosen:
-            continue
         common = Path(fold) / "gallery" / sid
+        m = meta.get(sid, {})
+        chip = m.get("chip") or sid
+        scale = int(m.get("processing_scale") or 1)
+        native_available = (out / common / "native/original.png").is_file()
+        if native_available and scale == 1:
+            scale = 2  # unknown actual scale; do not use for coordinate calculations
 
-        def img(rel, label):
+        def img(rel, label, panes=1, method=""):
             if not (out / rel).is_file():
                 return ""
-            return f'<figure><figcaption>{escape(label)}</figcaption><img loading="lazy" src="{escape(prefix + rel.as_posix())}" alt="{escape(label)}"></figure>'
+            return (f'<figure data-method="{escape(method)}"><figcaption>{escape(label)}</figcaption>'
+                    f'<img loading="lazy" data-panes="{panes}" data-src="{escape(prefix + rel.as_posix())}" '
+                    f'alt="{escape(label)}"></figure>')
 
-        panes = img(common / "original.png", "Original") + (
-            img(common / "gt.png", "GT") or "<p>GT not annotated</p>"
-        )
-        for key, label in [
-            ("heatmap", "Original color heatmap"),
-            ("prior", "Decoded / calibrated prior"),
-            ("ad_roi", "AD mask / ROI"),
-        ]:
-            panes += img(common / (key + ".png"), label)
-        for m in methods:
-            panes += img(
-                Path(fold) / m / "test/panels" / (sid + ".png"),
-                m
-                + " score · mask"
-                + (
-                    " · TP/FP/FN"
-                    if r["pixel_gt_status"] in ("annotated", "confirmed_empty")
-                    else ""
-                ),
-            )
+        def grid(native=False):
+            base = common / "native" if native else common
+            common_html = img(base / "original.png", "Original")
+            common_html += img(base / "gt.png", "GT") or "<p>GT not annotated</p>"
+            for key, label in [
+                ("heatmap", "Original color heatmap"),
+                ("prior", "AD prior (max projection)" if native else "AD prior"),
+                ("ad_roi", "AD ROI"),
+            ]:
+                common_html += img(base / (key + ".png"), label)
+            method_html = ""
+            for method in methods:
+                has_gt = (out / base / "gt.png").is_file()
+                rel = Path(fold) / method / ("test/native_panels" if native else "test/panels") / (sid + ".png")
+                method_html += img(rel, method + " · score | mask" + (" | TP/FP/FN" if has_gt else ""),
+                                   3 if has_gt else 2, method)
+            return '<div class="common-grid">' + common_html + '</div><div class="method-grid">' + method_html + '</div>'
+
+        search = " ".join([sid, chip, r.get("rootlot", ""), r.get("equipment", ""), r["gt_raw"], m.get("wafer", "")])
+        native_html = ('<h4>Native evaluation grid (max score / OR mask)</h4>' + grid(True)) if native_available else (
+            '<p class="note">Native panels unavailable for this saved run; rerun to generate them.</p>' if scale > 1 else "")
         content.append(
-            f'<details><summary>{escape(sid)} · CSV {escape(r["gt_raw"])} · {escape(", ".join(cats))}</summary><div class="strip">{panes}</div></details>'
-        )
-    totals = " · ".join(f"{escape(k)} {len(v)}" for k, v in groups.items())
-    return f"<h3>{escape(fold)}</h3><p>{totals}</p>" + "".join(content)
+            f'<details class="chip-case" data-search="{escape(search)}" data-categories="{escape("|".join(cats))}" '
+            f'data-equipment="{escape(r.get("equipment", ""))}" data-gt="{escape(r["gt_raw"])}" hidden>'
+            f'<summary>{escape(chip)} · {escape(sid)} · CSV {escape(r["gt_raw"])} · {escape(", ".join(cats))}</summary>'
+            '<div class="case-body"><p class="note">Click any Original to center a synchronized crop. '
+            'Crop width is a fraction of the chip, so the same region is shown in both grids.</p>'
+            '<label>Crop width <select class="crop-width"><option value="0">Full chip</option>'
+            '<option value=".125">1/8 chip</option><option value=".25">1/4 chip</option>'
+            '<option value=".5">1/2 chip</option></select></label>'
+            '<button type="button" class="crop-reset">Reset crop</button>'
+            '<h4>Working grid</h4>' + grid() + native_html + '</div></details>')
+    totals = " · ".join(f"{escape(k)} {len(v)}" for k, v in sorted(groups.items()))
+    opts = '<option value="">All cases</option>' + "".join(f'<option>{escape(k)}</option>' for k in sorted(groups))
+    return (f'<section class="gallery" data-page-size="{max(1, int(limit))}"><h3>{escape(fold)}</h3>'
+            f'<p>{totals}</p><label>Chip / lot / equipment / GT <input class="chip-search" type="search"></label>'
+            f'<label>Case type <select class="case-filter">{opts}</select></label>'
+            '<button type="button" class="prev-page">Previous</button> <button type="button" class="next-page">Next</button> '
+            '<span class="page-info"></span>' + "".join(content) + '</section>')
 
+
+def extra_series(out, states):
+    """Read persisted validation trials and training histories without changing selection."""
+    trials, histories = [], []
+    for state in states:
+        if state["status"] != "ok":
+            continue
+        fold, method = state["fold"], state["method"]
+        base = out / fold / method
+        for split in ("val", "test"):
+            path = base / split / "curves.csv"
+            if path.is_file():
+                for row in read_csv(path):
+                    trials.append(dict(row, fold=fold, method=method, split=split))
+        path = base / "history.csv"
+        if path.is_file():
+            for row in read_csv(path):
+                histories.append(dict(row, fold=fold, method=method))
+    return dict(trials=trials, histories=histories)
 
 def build_report(out):
     out = Path(out)
@@ -264,7 +337,7 @@ def build_report(out):
                             "recall",
                             "pixel_auroc",
                             "aupro",
-                            "area_mae",
+                            "matched_area_mae",
                             "centroid_median",
                             "normal_fp_per_image",
                             "defect_fp_per_image",
@@ -273,6 +346,7 @@ def build_report(out):
                         )
                     },
                 )
+                info["area_mae"] = info.get("matched_area_mae")
                 all_rows.append(dict(info, size="All"))
                 rois.append(dict(info))
                 for size, b in g["sizes"].items():
@@ -401,6 +475,7 @@ def build_report(out):
         )
         html = (
             template.replace("@@ROWS@@", safe_json(records))
+            .replace("@@EXTRA@@", safe_json(extra_series(out, states)))
             .replace("@@STATUS@@", states_html)
             .replace("@@LINKS@@", " · ".join(links))
             .replace("@@PAIRED@@", paired_html)
