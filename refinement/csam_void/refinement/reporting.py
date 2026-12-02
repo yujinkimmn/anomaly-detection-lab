@@ -206,8 +206,6 @@ def gallery(out, fold, methods, limit, prefix):
         chip = m.get("chip") or sid
         scale = int(m.get("processing_scale") or 1)
         native_available = (out / common / "native/original.png").is_file()
-        if native_available and scale == 1:
-            scale = 2  # unknown actual scale; do not use for coordinate calculations
 
         def img(rel, label, panes=1, method=""):
             if not (out / rel).is_file():
