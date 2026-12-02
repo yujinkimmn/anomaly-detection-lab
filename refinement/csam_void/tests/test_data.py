@@ -351,6 +351,12 @@ class Dataset(unittest.TestCase):
             self.assertIsNone(entries[1].gt)
             np.testing.assert_array_equal(entries[0].sample.image, a)
             np.testing.assert_array_equal(entries[0].sample.normalized_map, a)
+            manifest = Path(tmp) / "manifest.csv"
+            table(manifest, rows)
+            reuse = deepcopy(cfg)
+            reuse["dataset"].pop("paths")
+            reuse["manifest"] = str(manifest)
+            self.assertEqual(len(load_rows(discover(reuse, []), reuse, [])[0]), 2)
             ds["processing_grid"] = "native"
             entries, _ = load_rows(discover(cfg, []), cfg, [])
             self.assertEqual(entries[0].sample.image.shape, (3, 4))

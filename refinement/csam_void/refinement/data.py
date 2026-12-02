@@ -143,10 +143,18 @@ def normalize(raw, cal):
 
 def discover(cfg, audit):
     ds = cfg["dataset"]
+    image_input = ds.get("image_input", {})
+    float_mode = image_input.get("kind", "png") == "float_npy"
     if cfg.get("manifest"):
         base = Path(cfg["manifest"]).parent
         rows = read_csv(cfg["manifest"])
         reviews = {}
+        selected = defaultdict(set)
+        if float_mode:
+            for row in rows:
+                if row.get("gt_csv"):
+                    path = str((base / row["gt_csv"]).resolve())
+                    selected[path].add((row["rootlot"], row["wafer"], chip_id(row["chip"])))
         for row in rows:
             for key in (*PATHS, "gt_csv"):
                 if row.get(key):
@@ -155,15 +163,16 @@ def discover(cfg, audit):
                 path = row["gt_csv"]
                 if path not in reviews:
                     review = read_csv(path)
-                    reviews[path] = {
-                        (r["rootlot"], r["wafer"], r["chip"]): r["gt"] for r in review
-                    }
-                    if len(reviews[path]) != len(review):
-                        raise ValueError("duplicate chip in referenced review CSV")
-                if (
-                    reviews[path].get((row["rootlot"], row["wafer"], row["chip"]), "")
-                    != row["gt_raw"]
-                ):
+                    reviews[path] = {}
+                    for r in review:
+                        key = (r["rootlot"], r["wafer"], chip_id(r["chip"]) if float_mode else r["chip"])
+                        if float_mode and key not in selected[path]:
+                            continue
+                        if key in reviews[path]:
+                            raise ValueError("duplicate chip in referenced review CSV")
+                        reviews[path][key] = r["gt"]
+                key = (row["rootlot"], row["wafer"], chip_id(row["chip"]) if float_mode else row["chip"])
+                if reviews[path].get(key, "") != row["gt_raw"]:
                     raise ValueError(
                         "manifest differs from authoritative review/gt.csv"
                     )
@@ -172,8 +181,6 @@ def discover(cfg, audit):
         raise ValueError("choose exactly one of dataset.root or dataset.paths")
     roots = [Path(ds["root"])] if ds.get("root") else [Path(p) for p in ds["paths"]]
     captures = set()
-    image_input = ds.get("image_input", {})
-    float_mode = image_input.get("kind", "png") == "float_npy"
     model = ds.get("ad_model", "")
     if not model or any(c in model for c in "/\\"):
         raise ValueError("ad_model must be the results_ suffix")
@@ -276,7 +283,10 @@ def discover(cfg, audit):
         mask_template = ds.get("gt_mask_template", "review/masks/{chip}")
         masks = template_chips(cap, mask_template, capture_meta) if float_mode or ds.get("gt_mask_template") else None
         ad_template = output.get("anomaly_map_template")
-        ad_files = template_chips(cap, ad_template, capture_meta) if float_mode and ad_template else None
+        default_ad_template = "results_{ad_model}/images/target/proc/" + (
+            "{stem}.npy" if output["kind"] in ("raw_npy", "normalized_npy") else "{chip}"
+        )
+        ad_files = template_chips(cap, ad_template or default_ad_template, capture_meta) if float_mode else None
         if not ad_template and not proc.is_dir():
             issue("missing AD result directory")
         if float_mode:
