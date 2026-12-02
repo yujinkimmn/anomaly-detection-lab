@@ -431,6 +431,14 @@ python refinement/csam_void/run.py --config results/demo-input/dataset.yaml \
 | 시각 비교 | `index.html`과 fold별 `report.html`. 동일 test chip의 GT·원본 heatmap·prior·mask·TP/FP/FN, S0/S1 대비 유실·신규·FP 증감. 결함 mask가 없는 chip에는 GT 미주석 표시 |
 | 실패 격리·재현 | `run_status.json`, `run.log`, `environment.json`, 학습 history와 checkpoint. Strict/partial, test GT 교란, 재실행, frozen-run, fingerprint 변경을 integration test로 확인 |
 
+### 시각화 리포트 사용법
+
+- `index.html`에서 fold/split/method/equipment/size/operating point를 선택한다. 기본은 test와 primary point이며, size별 Recall, 장비별 Recall/FP, feature+refine latency, 전체 validation 탐색 후보 및 test의 validation-fixed 운영점, 기록된 학습 loss를 비교한다. Size는 native 기준이며 해당 GT가 없으면 N/A이다. 탐색 산점도는 모든 기록된 후보이지 test threshold sweep이나 보간된 ROC 곡선이 아니다.
+- Paired test chips에서 chip 파일명, sample ID, rootlot, wafer, equipment 또는 GT label을 검색하거나 improved/regressed/lost/new/normal FP 등 사례 유형을 선택한다. `gallery_limit`는 페이지당 chip 수로 사용되며 전체 test chip을 검색할 수 있다. 이미지는 사례를 열 때 읽는다.
+- 공통 원본/GT/prior/ROI와 방법별 score/mask/overlay를 그리드로 배치한다. Original의 관심 위치를 클릭하면 다른 방법 및 격자에서 동일한 상대 위치의 crop을 표시한다. Full chip 또는 Reset crop으로 돌아간다.
+- 확대 격자에서 새로 실행한 경우 `test/native_panels/`와 `gallery/<sample_id>/native/`를 추가 생성한다. Native score는 max, mask/ROI는 OR, 배경 원본은 area 평균으로 환원하며 GT는 native annotation을 사용한다. 기존 run에 이 PNG가 없으면 native panel 미제공을 표시한다. 시각화는 primary test prediction만 사용하며 모델 선택이나 평가 수치는 수정하지 않는다.
+- `--save-maps`와 무관하게 panel PNG를 생성한다. 수치 map의 별도 저장에는 기존처럼 `--save-maps`가 필요하다. HTML은 외부 서버나 CDN 없이 로컬에서 작동한다.
+
 Case gallery용 이미지와 수치 파일을 유지하면 다음 명령으로 HTML을 다시 생성할 수 있다.
 
 ```bash
