@@ -7,18 +7,35 @@ select{background:white;border:1px solid #9bb4b8;border-radius:4px;padding:.45re
 th,td{text-align:right;padding:.4rem .65rem;border-bottom:1px solid #d9e2e2;vertical-align:top}th:first-child,td:first-child{text-align:left}
 th{background:#e8efee}.scroll,.strip{overflow:auto}.strip{display:flex;gap:1rem;background:#eff3f3;padding:1rem}.strip img{image-rendering:pixelated;max-width:none}
 figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;flex-wrap:wrap}canvas{background:white;max-width:100%}summary{padding:.5rem;cursor:pointer}p{max-width:100ch}.note{color:#44616a}
+[hidden]{display:none!important}.common-grid,.method-grid{display:grid;gap:12px;margin:12px 0}
+.common-grid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.method-grid{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
+.common-grid figure,.method-grid figure{background:white;border:1px solid #d9e2e2;padding:10px;overflow:auto}
+.common-grid img,.method-grid img,.case-body canvas{image-rendering:pixelated;display:block;max-width:100%;height:auto}
+.common-grid img[alt="Original"]{cursor:crosshair} .case-body{padding:10px;background:#eff3f3}
+.chip-case{border-bottom:1px solid #d9e2e2;background:white}.gallery input,.gallery button,button{padding:.45rem .6rem;border:1px solid #9bb4b8;border-radius:4px;background:white;color:#193644}
+.chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:16px}.chart-box{background:white;padding:12px;border:1px solid #d9e2e2}
+.chart-box svg{width:100%;height:auto}.chart-box h3{font-size:1rem}.chart-box p{font-size:.85rem}
+@media(max-width:600px){body{padding:.7rem}.method-grid,.chart-grid{grid-template-columns:1fr}}
 </style><main><h1>CSAM void segmentation refinement</h1><nav>@@LINKS@@</nav>
 <h2>Comparison</h2><p>Training uses train rootlots. Operating points are selected on validation, then frozen for test. The primary budget is @@BUDGET@@ unmatched components per pixel-evaluated image. Selection prioritizes 1–4 px recall, overall void recall, Dice, then lower FP. With no tiny GT it uses overall recall. Reusing validation for calibration and tuning can overfit.</p>
 <div id="filters"></div><p class="note">Size filters restrict GT count, void recall and ROI coverage. Other columns describe the whole cohort. Deltas use each baseline’s primary point on the same split. N/A indicates an undefined or unmeasured quantity.</p>
 <div class="scroll"><table><thead id="head"></thead><tbody id="metrics"></tbody></table></div>
 <div class="charts"><figure><figcaption>Void recall vs FP components / image</figcaption><canvas id="rec" width="490" height="225"></canvas></figure>
 <figure><figcaption>Dice vs FP components / image</figcaption><canvas id="dice" width="490" height="225"></canvas></figure></div>
+<h2>Size, equipment and latency</h2>
+<p class="note">Uses selected fold/split/method/operating point. Size charts use native GT component bins. Equipment and latency charts always use the whole cohort for each equipment, not size-filtered estimates.</p>
+<div class="chart-grid"><div id="sizeChart" class="chart-box"></div><div id="equipmentRecall" class="chart-box"></div><div id="equipmentFP" class="chart-box"></div><div id="runtimeChart" class="chart-box"></div></div>
+<h2>Validation search and fixed operating points</h2>
+<p class="note">All successful recorded validation search trials are plotted as candidate points, not an interpolated ROC curve. Test shows only validation-fixed operating points; no test threshold tuning.</p>
+<div class="chart-grid"><div id="searchRecall" class="chart-box"></div><div id="searchDice" class="chart-box"></div></div>
+<h2>Training history</h2><div id="history" class="chart-grid"></div>
 <h2>Execution status</h2><table><thead><tr><th>Fold<th>Method<th>Status<th>Reason</tr></thead><tbody>@@STATUS@@</tbody></table>
 <details><summary>Validation trials and full numerical results</summary><ul>@@ARTIFACTS@@</ul></details>
 <h2>Changes from baseline</h2><div class="scroll"><table><thead><tr><th>Test fold<th>Baseline<th>Method<th>Retained<th>Lost<th>New<th>Missed by both<th>Δ FP components<th>Merges<th>Splits</tr></thead><tbody>@@PAIRED@@</tbody></table></div>
-<h2>Paired test chips</h2><p>Each case shows the same native pixels for all successful methods. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. PNGs use integer zoom. Counts below are unique chips per case type across paired comparisons.</p>
+<h2>Paired test chips</h2><p>Each case compares the same chip across successful methods. Working grid and native evaluation grid are labeled separately. Native panels are available for new upsampled runs; old runs retain their saved working-grid panels. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. Images preserve pixel edges. The synchronized crop does not alter predictions or metrics. Counts below are unique chips per case type across paired comparisons.</p>
 @@GALLERY@@</main>
 <script id="data" type="application/json">@@ROWS@@</script>
+<script id="extra" type="application/json">@@EXTRA@@</script>
 <script>
 const rows=JSON.parse(document.getElementById('data').textContent), filters={};
 const options={split:['test','val'],fold:[],method:[],equipment:[],size:[],operating_point:['Primary']};
@@ -44,6 +61,114 @@ function render(){
  for(const k of Object.keys(cols)){let v=r[k];if(k.startsWith('delta')){let b=rows.find(a=>a.primary&&a.method==='S'+k.slice(-1)&&['fold','split','size','equipment'].every(f=>a[f]===r[f]));v=b&&b.dice!=null&&r.dice!=null?r.dice-b.dice:null}
  const td=document.createElement('td');td.textContent=v==null?'N/A':typeof v==='number'&&!Number.isInteger(v)?v.toFixed(3):String(v);tr.append(td)}body.append(tr)}
  plot('rec',data,'void_recall');plot('dice',data,'dice');
-}render();
-document.querySelectorAll('.strip img').forEach(im=>{const zoom=()=>{im.style.width=im.naturalWidth*Math.max(1,Math.min(6,Math.ceil(125/im.naturalHeight)))+'px'};im.onload=zoom;if(im.complete)zoom()});
+ renderExtra();
+}
+const rawExtra=document.getElementById('extra').textContent;
+const extra=rawExtra.startsWith('@@')?{trials:[],histories:[]}:JSON.parse(rawExtra);
+const NS='http://www.w3.org/2000/svg';
+function el(tag,attrs={},label=''){
+ const node=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v);
+ if(label!=='')node.textContent=label;return node;
+}
+function color(m){return 'hsl('+((Number(m.slice(1))||0)*47%360)+' 54% 35%)'}
+function num(v){return v==null||v===''||!Number.isFinite(Number(v))?null:Number(v)}
+function same(r,keys){return keys.every(k=>!filters[k]||filters[k].value==='All'||(filters[k].value==='Primary'?r.primary:r[k]===filters[k].value))}
+function frame(id,title,note){
+ const box=document.getElementById(id);box.replaceChildren();const h=document.createElement('h3');h.textContent=title;box.append(h);
+ if(note){const p=document.createElement('p');p.textContent=note;box.append(p)}return box;
+}
+function empty(box){const p=document.createElement('p');p.textContent='No available observations';box.append(p)}
+function bar(id,title,data,key,unit,formatter){
+ const box=frame(id,title,'Each bar: method / group / operating point. Missing metrics are not treated as zero.');
+ const valid=data.filter(r=>num(r[key])!==null);if(!valid.length){empty(box);return}
+ const h=42+valid.length*22,w=650,left=280,right=55;
+ const svg=el('svg',{viewBox:'0 0 '+w+' '+h,role:'img','aria-label':title});
+ const max=unit==='rate'?1:Math.max(.000001,...valid.map(r=>Number(r[key])));
+ valid.forEach((r,i)=>{
+   const y=20+i*22,val=Number(r[key]),width=(w-left-right)*Math.max(0,val)/max;
+   const label=r.fold+' / '+r.method+' / '+(r.group||'All')+' / '+r.operating_point;
+   const t=el('text',{x:2,y:y+11,'font-size':10,fill:'#193644'},label);t.append(el('title',{},label));svg.append(t);
+   const rect=el('rect',{x:left,y,width,height:13,fill:color(r.method)});rect.append(el('title',{},label+': '+formatter(val)+(r.gt_components!=null?' · GT N='+r.gt_components:'')));svg.append(rect);
+   svg.append(el('text',{x:left+width+5,y:y+11,'font-size':10,fill:'#193644'},formatter(val)));
+ });box.append(svg);
+}
+function scatter(id,title,data,key){
+ const box=frame(id,title,'Hover a point for its fold, method, source, trial or operating point.');
+ const valid=data.filter(r=>num(r.fp_per_image)!==null&&num(r[key])!==null);
+ if(!valid.length){empty(box);return}
+ const w=500,h=245,l=40,b=210,max=Math.max(1,...valid.map(r=>Number(r.fp_per_image)));
+ const svg=el('svg',{viewBox:'0 0 '+w+' '+h,role:'img','aria-label':title});
+ for(const v of [0,.25,.5,.75,1]){const y=b-v*185;svg.append(el('line',{x1:l,y1:y,x2:475,y2:y,stroke:'#d9e2e2'}),el('text',{x:4,y:y+4,'font-size':11},String(v)))}
+ svg.append(el('line',{x1:l,y1:b,x2:475,y2:b,stroke:'#66838a'}),el('text',{x:40,y:230,'font-size':11},'0'),el('text',{x:385,y:230,'font-size':11},max.toFixed(2)+' FP/image'));
+ valid.forEach(r=>{const search=r.source==='validation search',x=l+435*Number(r.fp_per_image)/max,y=b-185*Number(r[key]);
+ const pt=el('circle',{cx:x,cy:y,r:search?2.5:4.5,fill:color(r.method),opacity:search?.45:1,stroke:search?'none':'#fff','stroke-width':1});
+ pt.append(el('title',{},[r.fold,r.method,r.split,r.source,r.trial||r.operating_point,'FP '+r.fp_per_image,key+' '+r[key]].join(' · ')));svg.append(pt);
+ if(!search)svg.append(el('text',{x:x+5,y:y-3,'font-size':10,fill:color(r.method)},r.method));
+ });box.append(svg);
+}
+function renderExtra(){
+ const base=rows.filter(r=>same(r,['fold','split','method','operating_point']));
+ const equip=filters.equipment.value;
+ const sized=base.filter(r=>r.size!=='All'&&r.equipment===equip&&(filters.size.value==='All'||r.size===filters.size.value)).map(r=>({...r,group:r.size}));
+ const equipment=base.filter(r=>r.size==='All'&&r.equipment!=='All'&&(equip==='All'||r.equipment===equip)).map(r=>({...r,group:r.equipment}));
+ const cohort=base.filter(r=>r.size==='All'&&r.equipment===equip).map(r=>({...r,group:equip}));
+ const pct=v=>(v*100).toFixed(1)+'%',dec=v=>v.toFixed(3);
+ bar('sizeChart','Void recall by native size',sized,'void_recall','rate',pct);
+ bar('equipmentRecall','Void recall by equipment',equipment,'void_recall','rate',pct);
+ bar('equipmentFP','FP components / image by equipment',equipment,'fp_per_image','count',dec);
+ bar('runtimeChart','Feature + refine latency (median ms)',cohort,'feature_refine_ms_median','ms',dec);
+ const trial=extra.trials.filter(r=>same(r,['fold','split','method']));
+ scatter('searchRecall','Void recall vs FP/image',trial,'void_recall');
+ scatter('searchDice','Dice vs FP/image',trial,'dice');
+ const root=document.getElementById('history');root.replaceChildren();
+ const groups=new Map();
+ for(const r of extra.histories.filter(r=>same(r,['fold','method']))){const k=r.fold+' / '+r.method;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(r)}
+ for(const [name,records] of groups){
+  const keys=[...new Set(records.flatMap(r=>Object.keys(r)))].filter(k=>/loss/i.test(k)&&records.some(r=>num(r[k])!==null));
+  const box=document.createElement('div');box.className='chart-box';const title=document.createElement('h3');title.textContent=name;box.append(title);
+  if(!keys.length){const p=document.createElement('p');p.textContent='No numeric loss columns recorded.';box.append(p);root.append(box);continue}
+  const vals=records.flatMap(r=>keys.map(k=>num(r[k])).filter(v=>v!==null)),min=Math.min(0,...vals),max=Math.max(min+.000001,...vals);
+  const svg=el('svg',{viewBox:'0 0 500 240',role:'img','aria-label':name+' loss history'});
+  svg.append(el('path',{d:'M40 15 V200 H475',fill:'none',stroke:'#66838a'}),el('text',{x:1,y:20,'font-size':10},max.toFixed(3)),el('text',{x:1,y:200,'font-size':10},min.toFixed(3)),el('text',{x:200,y:233,'font-size':11},'Recorded epoch order'));
+  keys.forEach((k,i)=>{let prev=null;const c='hsl('+i*97+' 65% 40%)';records.forEach((r,j)=>{const v=num(r[k]);if(v===null){prev=null;return}const x=40+435*j/Math.max(1,records.length-1),y=200-185*(v-min)/(max-min);if(prev)svg.append(el('line',{x1:prev[0],y1:prev[1],x2:x,y2:y,stroke:c,'stroke-width':1.5}));const pt=el('circle',{cx:x,cy:y,r:2,fill:c});pt.append(el('title',{},k+' · epoch '+(r.epoch||j+1)+' · '+v));svg.append(pt);prev=[x,y]});svg.append(el('text',{x:45+i*145,y:215,'font-size':10,fill:c},k))});box.append(svg);root.append(box)
+ }
+ if(!groups.size)empty(root);
+}
+function cropCase(d){
+ const fraction=Number(d.querySelector('.crop-width').value),center=d.cropCenter||[.5,.5];
+ d.querySelectorAll('img[data-panes]').forEach(im=>{
+  if(!im.complete||!im.naturalWidth)return;
+  const fig=im.parentElement;let canvas=fig.querySelector('canvas');
+  if(!fraction){im.hidden=false;if(canvas)canvas.hidden=true;return}
+  if(!canvas){canvas=document.createElement('canvas');fig.append(canvas);canvas.addEventListener('click',()=>{d.querySelector('.crop-width').value='0';cropCase(d)})}
+  const panes=Number(im.dataset.panes),w=im.naturalWidth/panes,h=im.naturalHeight;
+  const cw=Math.max(1,Math.round(w*fraction)),ch=Math.max(1,Math.round(h*fraction));
+  const x=Math.max(0,Math.min(w-cw,Math.round(center[0]*w-cw/2))),y=Math.max(0,Math.min(h-ch,Math.round(center[1]*h-ch/2)));
+  const zoom=Math.max(1,Math.min(16,Math.floor(240/(cw*panes))));canvas.width=cw*panes*zoom;canvas.height=ch*zoom;
+  const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
+  for(let k=0;k<panes;k++)ctx.drawImage(im,k*w+x,y,cw,ch,k*cw*zoom,0,cw*zoom,ch*zoom);
+  canvas.hidden=false;im.hidden=true;
+ })
+}
+document.querySelectorAll('.gallery').forEach(g=>{
+ const cases=[...g.querySelectorAll('.chip-case')],pageSize=Number(g.dataset.pageSize);let page=0;
+ const search=g.querySelector('.chip-search'),kind=g.querySelector('.case-filter');
+ function refresh(){
+  const q=search.value.trim().toLowerCase(),category=kind.value;
+  const matches=cases.filter(d=>(!q||d.dataset.search.toLowerCase().includes(q))&&(!category||d.dataset.categories.split('|').includes(category)));
+  const pages=Math.max(1,Math.ceil(matches.length/pageSize));page=Math.max(0,Math.min(page,pages-1));const shown=new Set(matches.slice(page*pageSize,(page+1)*pageSize));
+  cases.forEach(d=>{d.hidden=!shown.has(d);if(d.hidden)d.open=false});
+  g.querySelector('.page-info').textContent=matches.length+' matching chips · page '+(page+1)+' / '+pages;
+  g.querySelector('.prev-page').disabled=page===0;g.querySelector('.next-page').disabled=page>=pages-1;
+ }
+ search.oninput=kind.onchange=()=>{page=0;refresh()};
+ g.querySelector('.prev-page').onclick=()=>{page--;refresh()};g.querySelector('.next-page').onclick=()=>{page++;refresh()};
+ cases.forEach(d=>{
+  d.addEventListener('toggle',()=>{if(d.open)d.querySelectorAll('img[data-src]').forEach(im=>{if(!im.hasAttribute('src')){im.onload=()=>cropCase(d);im.src=im.dataset.src}})});
+  d.querySelector('.crop-width').onchange=()=>cropCase(d);
+  d.querySelector('.crop-reset').onclick=()=>{d.querySelector('.crop-width').value='0';d.cropCenter=[.5,.5];cropCase(d)};
+  d.querySelectorAll('img[alt="Original"]').forEach(im=>im.onclick=e=>{const r=im.getBoundingClientRect();d.cropCenter=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];if(d.querySelector('.crop-width').value==='0')d.querySelector('.crop-width').value='.125';cropCase(d)});
+ });refresh();
+});
+render();
 </script></html>
