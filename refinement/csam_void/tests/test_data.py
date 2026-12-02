@@ -300,6 +300,78 @@ class Dataset(unittest.TestCase):
             self.assertIsNone(entries[0].sample.normalized_map)
             self.assertTrue(any("in [0,1]" in a["issue"] for a in audit))
 
+    def test_float_only_cohort_and_stale_csv_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = deepcopy(self.config)
+            cap = Path(tmp) / "alias/02/100"
+            ds = cfg["dataset"]
+            ds.pop("root", None)
+            ds["paths"] = [str(cap), str(cap.parent)]
+            ds["image_input"] = {
+                "kind": "float_npy", "scale": 4,
+                "template": "new_images/{stem}.npy", "native_shape": [3, 4],
+            }
+            ds["processing_grid"] = "upsampled"
+            ds["gt_mask_template"] = "new_masks/{chip}"
+            ds["gt_policy"]["masks_complete"] = True
+            ds["ad_output"].update(
+                kind="normalized_npy", spatial_scale=4,
+                anomaly_map_template="new_ad/{stem}.npy",
+            )
+            for folder in ("new_images", "new_ad", "review"):
+                (cap / folder).mkdir(parents=True)
+            a = np.linspace(0, 1, 192, dtype=np.float32).reshape(12, 16)
+            for stem, values in (("chip_X1_Y2", a), ("chip_X3_Y4", 1 - a)):
+                np.save(cap / "new_images" / (stem + ".npy"), values)
+                np.save(cap / "new_ad" / (stem + ".npy"), values)
+            np.save(cap / "new_ad/chip_X9_Y9.npy", a)
+            gt = np.zeros((3, 4), np.uint8)
+            gt[1, 2] = 255
+            write_png(cap / "new_masks/chip_X1_Y2.png", gt)
+            review = cap / "review/gt.csv"
+            review.write_text(
+                "rootlot,wafer,chip,gt,path\n"
+                "AB123,02,D:\\old\\chip_X1_Y2.png,abnormal,D:\\missing\\a.png\n"
+                "AB123,02,/old/chip_X3_Y4.npy,abnormal,/missing/b.npy\n"
+                "CD456,99,/old/chip_X9_Y9.png,normal,/missing/c.png\n",
+                encoding="utf-8",
+            )
+            audit = []
+            rows = discover(cfg, audit)
+            self.assertFalse((cap / "target").exists())
+            self.assertEqual([r["chip"] for r in rows], ["chip_X1_Y2.png", "chip_X3_Y4.png"])
+            self.assertTrue(all(r["image"] == r["image_float"] for r in rows))
+            self.assertTrue(all(r["rootlot"] == "AB123" for r in rows))
+            self.assertFalse(any(x["severity"] in ("error", "fatal") for x in audit))
+            self.assertTrue(any("orphan AD" in x["issue"] for x in audit))
+            entries, _ = load_rows(rows, cfg, audit)
+            self.assertEqual(entries[0].row["native_shape"], [3, 4])
+            self.assertEqual(int(entries[0].gt.sum()), 16)
+            self.assertEqual(entries[1].label, 1)
+            self.assertIsNone(entries[1].gt)
+            np.testing.assert_array_equal(entries[0].sample.image, a)
+            np.testing.assert_array_equal(entries[0].sample.normalized_map, a)
+            ds["processing_grid"] = "native"
+            entries, _ = load_rows(discover(cfg, []), cfg, [])
+            self.assertEqual(entries[0].sample.image.shape, (3, 4))
+            self.assertEqual(int(entries[0].gt.sum()), 1)
+            ds["image_input"]["native_shape"] = [4, 3]
+            with self.assertRaisesRegex(ValueError, "native shape mismatch"):
+                load_rows(discover(cfg, []), cfg, [])
+            ds["image_input"].pop("native_shape")
+            np.save(cap / "new_images/chip_X1_Y2.npy", a[:11])
+            with self.assertRaisesRegex(ValueError, "not divisible"):
+                load_rows(discover(cfg, []), cfg, [])
+            np.save(cap / "new_images/chip_X1_Y2.npy", a)
+            write_png(cap / "new_masks/chip_X1_Y2.png", np.zeros((4, 3), np.uint8))
+            with self.assertRaisesRegex(ValueError, "native GT shape mismatch"):
+                load_rows(discover(cfg, []), cfg, [])
+            with review.open("a") as f:
+                f.write("AB123,02,/another/chip_X1_Y2.npy,normal,/missing/d.npy\n")
+            audit = []
+            discover(cfg, audit)
+            self.assertTrue(any(x["severity"] == "fatal" for x in audit))
+
     def test_geometry_calibration_and_finite(self):
         raw = np.arange(24, dtype=np.float32).reshape(4, 6)
         with self.assertRaises(ValueError):

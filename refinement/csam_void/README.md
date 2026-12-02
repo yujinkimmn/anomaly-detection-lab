@@ -349,7 +349,7 @@ python refinement/csam_void/run.py --data-root /local/captures --ad-model MODEL_
 
 **Raw map과 geometry.** Capture 디렉터리 기준의 `dataset.ad_output.raw_template`로 raw NPY를 우선 탐색할 수 있다. `normalized_map_template`, `pred_mask_template`, `calibration_template`, `geometry_template`도 지원한다. 변수는 `{stem}`, `{chip}`, `{ad_model}`, `{lot_dir}`, `{wafer}`, `{capture_resolution_um}`이다. Raw는 유한한 2D float이며 기본은 high=anomalous다. `polarity: low_anomalous`는 부호를 반전해 사용하므로 threshold와 calibration은 방향 변환 후의 단위를 사용한다. 제공된 normalized map을 우선하고, 없으면 validation raw 1/99 percentile로 범위를 고정한다. Geometry JSON에는 `encoded_shape`, `native_shape`를 H,W로 지정한다. `padding`은 top,bottom,left,right, `crop_yxhw`는 native y,x,height,width다. 패딩 제거 후 crop 위치로 복원하며 외부는 0으로 채운다. Score는 bilinear, binary는 nearest 보간을 쓴다.
 
-**Float NPY 입력 및 4배 해상도 refinement.** [dataset.float.example.yaml](configs/dataset.float.example.yaml)을 참고한다. 기존 PNG/JET 설정은 변경하지 않아도 된다. Float 원본과 AD map은 각각 유한한 2D (H,W) float NPY이며 저장값은 [0,1], high=anomalous, 전체 chip 영역에 동일한 배율로 정렬되어 있어야 한다. 기존 `target/{chip}` PNG와 native GT는 chip 식별 및 원본 좌표·크기 기준으로 유지한다. 예시 저장 경로는 실제 export에 맞춰 capture 디렉터리 기준 template으로 변경한다.
+**Float NPY 입력 및 4배 해상도 refinement.** [dataset.float.example.yaml](configs/dataset.float.example.yaml)을 참고한다. 기존 PNG/JET 설정은 변경하지 않아도 된다. Float 원본과 AD map은 각각 유한한 2D (H,W) float NPY이며 저장값은 [0,1], high=anomalous, 전체 chip 영역에 동일한 배율로 정렬되어 있어야 한다. Float NPY 모드에서는 `image_input.template`에 일치하는 NPY 파일만 chip 목록의 기준으로 사용한다. `target/*.png`는 필요하지 않다. Native H,W는 NPY shape를 `image_input.scale`로 나눈 정수 크기이며, 선택적으로 `image_input.native_shape: [H, W]`와 native GT shape로 검증한다. GT CSV의 `chip` 값은 Windows/Linux 경로 또는 PNG/NPY 파일명이어도 basename의 chip ID로 매칭하고 CSV의 기존 이미지 경로는 사용하지 않는다. GT CSV와 GT mask는 각각 `dataset.gt_csv`, `dataset.gt_mask_template`(기본 `review/masks/{chip}`)로 지정한다. 예시 저장 경로는 실제 export에 맞춰 capture 디렉터리 기준 template으로 변경한다. NPY 목록에 없는 CSV·mask·AD 항목은 비교 대상이 아니며 info audit에 남긴다. 중복 chip 및 선택된 CSV row의 wafer 불일치는 fatal이다.
 
 ```yaml
 dataset:
@@ -357,6 +357,9 @@ dataset:
     kind: float_npy
     template: target_float/{stem}.npy
     scale: 4
+    # native_shape: [81, 61]  # optional H,W assertion
+  gt_csv: review/gt.csv
+  gt_mask_template: review/masks/{chip}
   processing_grid: upsampled
   ad_output:
     kind: normalized_npy

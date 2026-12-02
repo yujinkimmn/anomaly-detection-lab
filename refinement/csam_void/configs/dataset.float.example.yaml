@@ -3,11 +3,14 @@ dataset:
   root: ./captures
   ad_model: MODEL_NAME
   capture_resolutions: [100]
-  # Keep the original target/*.png and review/masks/*.png as native-grid anchors.
+  # NPY files define the chip cohort; original target PNG files are optional.
   image_input:
     kind: float_npy
     template: target_float/{stem}.npy
     scale: 4
+    # native_shape: [81, 61]  # optional explicit H,W validation
+  gt_csv: review/gt.csv
+  gt_mask_template: review/masks/{chip}
   processing_grid: upsampled  # native: area-average both float inputs to native H,W
   gt_policy: {masks_complete: false}
   ad_output:

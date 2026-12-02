@@ -1,6 +1,7 @@
 """Read-only dataset discovery, ground truth policy, alignment and grouped folds."""
 
 import csv
+import glob
 import hashlib
 import re
 import time
@@ -16,6 +17,46 @@ from .heatmap import DecodeError, decode
 from .io_utils import Blocked, read_csv, read_json, sha, stable
 
 CHIP = re.compile(r"chip_X-?\d+_Y-?\d+\.png", re.IGNORECASE)
+CHIP_ID = re.compile(r"chip_X(-?\d+)_Y(-?\d+)(?:\.(?:png|npy))?", re.IGNORECASE)
+
+
+def chip_id(value):
+    """Join by chip basename, not a historical Windows/Linux CSV path."""
+    name = re.split(r"[/\\]", str(value).strip())[-1]
+    match = CHIP_ID.fullmatch(name)
+    return f"chip_X{match[1]}_Y{match[2]}.png" if match else None
+
+
+def template_chips(cap, template, meta):
+    """Enumerate files matching a configured template, including nested/absolute paths."""
+    tokens = {"stem": "__CSAM_STEM__", "chip": "__CSAM_CHIP__"}
+    rendered = str(cap / template.format(**meta, **tokens))
+    if not any(token in rendered for token in tokens.values()):
+        raise ValueError("chip template requires {stem} or {chip}: " + template)
+    pattern = glob.escape(rendered)
+    regex = re.escape(rendered)
+    for key, token in tokens.items():
+        pattern = pattern.replace(token, "*")
+        fragment = r"chip_X-?\d+_Y-?\d+"
+        if key == "chip":
+            fragment += r"\.png"
+        regex = regex.replace(token, "(" + fragment + ")")
+    files = {}
+    # A template can contain the same ID more than once; verify agreement.
+    for name in sorted(glob.glob(pattern)):
+        match = re.fullmatch(regex, name, re.IGNORECASE)
+        if not match or not Path(name).is_file():
+            continue
+        ids = {chip_id(value) for value in match.groups()}
+        if len(ids) != 1 or None in ids:
+            raise ValueError("inconsistent chip IDs in template path: " + name)
+        chip = ids.pop()
+        if chip in files:
+            raise ValueError("duplicate chip in template: " + chip)
+        files[chip] = Path(name)
+    return files
+
+
 SPLITS = ("train", "val", "test")
 PATHS = (
     "image",
@@ -131,6 +172,23 @@ def discover(cfg, audit):
         raise ValueError("choose exactly one of dataset.root or dataset.paths")
     roots = [Path(ds["root"])] if ds.get("root") else [Path(p) for p in ds["paths"]]
     captures = set()
+    image_input = ds.get("image_input", {})
+    float_mode = image_input.get("kind", "png") == "float_npy"
+    model = ds.get("ad_model", "")
+    if not model or any(c in model for c in "/\\"):
+        raise ValueError("ad_model must be the results_ suffix")
+
+    def capture_candidate(p):
+        if not p.is_dir() or not p.name.isdecimal():
+            return False
+        if any((p / d).is_dir() for d in ("target", "review")) or (p / ds["gt_csv"]).is_file():
+            return True
+        if float_mode:
+            meta = dict(lot_dir=p.parent.parent.name, wafer=p.parent.name,
+                        capture_resolution_um=p.name, ad_model=model)
+            return bool(template_chips(p, image_input["template"], meta))
+        return False
+
     for path in roots:
         if not path.is_dir():
             raise ValueError(f"dataset directory missing: {path}")
@@ -142,19 +200,13 @@ def discover(cfg, audit):
         found = [
             p.resolve()
             for p in candidates
-            if p.is_dir()
-            and p.name.isdecimal()
-            and any((p / d).is_dir() for d in ("target", "review"))
+            if capture_candidate(p)
         ]
         if not found:
             raise ValueError(f"no lot/wafer/capture-resolution layout under {path}")
         captures.update(found)
     rows = []
-    model = ds.get("ad_model", "")
-    if not model or any(c in model for c in "/\\"):
-        raise ValueError("ad_model must be the results_ suffix")
     output = ds["ad_output"]
-    image_input = ds.get("image_input", {})
     for cap in sorted(captures):
         lot, wafer, res = cap.parent.parent.name, cap.parent.name, cap.name
         if any(
@@ -167,9 +219,14 @@ def discover(cfg, audit):
         ):
             continue
         gt_path = cap / ds["gt_csv"]
-        files = {
-            p.name: p for p in (cap / "target").glob("*") if CHIP.fullmatch(p.name)
-        }
+        capture_meta = dict(lot_dir=lot, wafer=wafer, capture_resolution_um=res, ad_model=model)
+        if float_mode:
+            files = template_chips(cap, image_input["template"], capture_meta)
+        else:
+            files = {
+                p.name: p for p in (cap / "target").glob("*")
+                if p.is_file() and CHIP.fullmatch(p.name)
+            }
         review = read_csv(gt_path) if gt_path.exists() else []
 
         def issue(reason, chip="", severity="warning", scope=cap):
@@ -185,14 +242,16 @@ def discover(cfg, audit):
         if not gt_path.exists():
             issue("missing review/gt.csv", severity="error")
         if not files:
-            issue("empty target", severity="error")
+            issue("empty float_npy image template" if float_mode else "empty target", severity="error")
         if gt_path.exists():
             with gt_path.open(encoding="utf-8-sig", newline="") as f:
                 header = {k.strip() for k in next(csv.reader(f), [])}
         if gt_path.exists() and not {"chip", "rootlot", "gt", "wafer"} <= header:
             raise ValueError(f"invalid review CSV header: {gt_path}")
         mapping = ds.get("rootlot_map", {}).get(lot)
-        groups = {r["rootlot"] for r in review if r["rootlot"] or mapping is None}
+        # Unselected CSV chips must not determine the NPY cohort's rootlot.
+        matched_review = [r for r in review if chip_id(r["chip"]) in files] if float_mode else review
+        groups = {r["rootlot"] for r in (matched_review or review) if r["rootlot"] or mapping is None}
         if mapping is not None:
             groups.add(str(mapping))
         if len(groups) != 1 or not re.fullmatch(r"[A-Za-z0-9]{5}", next(iter(groups), "")):
@@ -204,19 +263,34 @@ def discover(cfg, audit):
         rootlot = groups.pop()
         records = {}
         for r in review:
-            chip = r["chip"]
+            chip = chip_id(r["chip"]) if float_mode else r["chip"]
+            if float_mode and chip not in files:
+                issue("orphan CSV row (outside NPY cohort)", r["chip"], "info")
+                continue
             if r["wafer"] != wafer or chip in records:
                 issue("wafer mismatch or duplicate CSV row", chip, "fatal")
             records[chip] = r
             if chip not in files:
                 issue("orphan CSV row", chip)
         proc = cap / f"results_{model}" / "images/target/proc"
-        if not proc.is_dir():
+        mask_template = ds.get("gt_mask_template", "review/masks/{chip}")
+        masks = template_chips(cap, mask_template, capture_meta) if float_mode or ds.get("gt_mask_template") else None
+        ad_template = output.get("anomaly_map_template")
+        ad_files = template_chips(cap, ad_template, capture_meta) if float_mode and ad_template else None
+        if not ad_template and not proc.is_dir():
             issue("missing AD result directory")
-        for folder, what in [(proc, "AD"), (cap / "review/masks", "GT")]:
-            for p in folder.glob("*"):
-                if p.is_file() and p.with_suffix(".png").name not in files:
-                    issue(f"orphan {what}", p.name)
+        if float_mode:
+            for selected, what in [(ad_files, "AD"), (masks, "GT")]:
+                if selected is not None:
+                    for chip in selected.keys() - files.keys():
+                        issue(f"orphan {what} (outside NPY cohort)", chip, "info")
+        else:
+            for folder, what in [(proc, "AD"), (cap / "review/masks", "GT")]:
+                if (what == "AD" and ad_template) or (what == "GT" and masks is not None):
+                    continue
+                for p in folder.glob("*"):
+                    if p.is_file() and p.with_suffix(".png").name not in files:
+                        issue(f"orphan {what}", p.name)
         for chip, image in sorted(files.items()):
             meta = {
                 "lot_dir": lot,
@@ -237,15 +311,12 @@ def discover(cfg, audit):
                 ad_run_id=ds.get("ad_run_id", model),
                 fold_id="pooled",
             )
-            if image_input.get("kind", "png") == "float_npy":
-                candidate = cap / image_input["template"].format(**meta)
-                if not candidate.is_file():
-                    raise ValueError(f"missing float chip image: {candidate}")
-                row["image_float"] = str(candidate)
+            if float_mode:
+                row["image_float"] = str(image)
             if chip not in records:
                 issue("missing CSV row", chip)
-            mask = cap / "review/masks" / chip
-            row["mask"] = str(mask) if mask.is_file() else ""
+            mask = masks.get(chip_id(chip)) if masks is not None else cap / "review/masks" / chip
+            row["mask"] = str(mask) if mask and mask.is_file() else ""
             path = proc / (
                 Path(chip).with_suffix(".npy") if output["kind"] in ("raw_npy", "normalized_npy") else chip
             )
@@ -256,6 +327,8 @@ def discover(cfg, audit):
                     if template
                     else (path if key == "anomaly_map" else None)
                 )
+                if key == "anomaly_map" and ad_files is not None:
+                    candidate = ad_files.get(chip)
                 row[key] = str(candidate) if candidate and candidate.is_file() else ""
                 if template and not row[key]:
                     issue(f"missing {key} template file", chip)
@@ -349,23 +422,31 @@ def load_rows(rows, cfg, audit):
             raise ValueError("lot directory has conflicting rootlots")
         groups[row["lot_dir"]] = row["rootlot"]
         started = time.perf_counter()
-        arr = gray(row["image"])
-        native_shape = arr.shape
         image_input = ds.get("image_input", {})
         scale = image_input.get("scale", 1)
         work_scale = scale if ds.get("processing_grid", "native") == "upsampled" else 1
-        working_shape = tuple(n * work_scale for n in native_shape)
         if image_input.get("kind", "png") == "float_npy":
             if not row.get("image_float"):
                 raise ValueError(f"missing float image path: {sid}")
             source = unit_float(row["image_float"])
+            if any(n % scale for n in source.shape):
+                raise ValueError(f"float NPY shape {source.shape} is not divisible by scale {scale}: {sid}")
+            native_shape = tuple(n // scale for n in source.shape)
+            expected = image_input.get("native_shape")
+            if expected is not None and tuple(expected) != native_shape:
+                raise ValueError(f"native shape mismatch {native_shape} vs {tuple(expected)}: {sid}")
+            # The NPY is authoritative even for manifests created on another machine.
+            row["image"] = row["image_float"]
+            working_shape = tuple(n * work_scale for n in native_shape)
             image = full_field(source, native_shape, scale, working_shape)
         else:
-            source = arr
-            image = arr.astype(np.float32) / np.iinfo(arr.dtype).max
+            source = gray(row["image"])
+            native_shape = source.shape
+            image = source.astype(np.float32) / np.iinfo(source.dtype).max
+            working_shape = native_shape
         image_load = time.perf_counter() - started
         digest = stable(
-            [str(arr.shape), str(arr.dtype), hashlib.sha256(arr.tobytes()).hexdigest()]
+            [str(source.shape), str(source.dtype), hashlib.sha256(source.tobytes()).hexdigest()]
         )
         if (fold, digest) in seen or (
             digest in identities and identities[digest] != sid
@@ -478,7 +559,7 @@ def load_rows(rows, cfg, audit):
                     raw = png.astype(np.float32) / np.iinfo(png.dtype).max
                 elif kind == "binary_mask":
                     pred = align(
-                        binary(path, opt.get("foreground")), arr.shape, geom, True
+                        binary(path, opt.get("foreground")), native_shape, geom, True
                     )
                 else:
                     raise ValueError("visualization is not a quantitative map")
@@ -496,25 +577,25 @@ def load_rows(rows, cfg, audit):
                     raw = full_field(raw, native_shape, opt.get("spatial_scale", 1), working_shape)
                     norm = raw.copy()
                 else:
-                    raw = align(raw, arr.shape, geom)
+                    raw = align(raw, native_shape, geom)
             if row.get("normalized_map"):
                 if kind == "normalized_npy":
                     raise ValueError("normalized_npy already provides normalized_map; remove duplicate template")
                 norm = float_map(row["normalized_map"])
                 if (
-                    norm.shape != arr.shape
+                    norm.shape != native_shape
                     or (geom or {}).get("normalized_map_space") == "encoded"
                 ):
-                    norm = align(norm, arr.shape, geom)
+                    norm = align(norm, native_shape, geom)
                 if norm.min() < 0 or norm.max() > 1:
                     raise ValueError("normalized map outside [0,1]")
             if row.get("pred_mask"):
                 pred = binary(row["pred_mask"])
                 if (
-                    pred.shape != arr.shape
+                    pred.shape != native_shape
                     or (geom or {}).get("pred_mask_space") == "encoded"
                 ):
-                    pred = align(pred, arr.shape, geom, True)
+                    pred = align(pred, native_shape, geom, True)
                 pred = expand_mask(pred, work_scale)
             scale = row.get("scale") or opt.get("normalization", "unknown")
             if scale not in ("unknown", "per_image_confirmed", "global_confirmed"):

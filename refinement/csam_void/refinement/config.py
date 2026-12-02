@@ -150,6 +150,20 @@ def resolve(argv=None):
         raise ValueError("PNG input requires image scale 1")
     if image_kind == "float_npy" and not cfg.get("manifest") and not image_input.get("template"):
         raise ValueError("float_npy requires dataset.image_input.template")
+    if image_kind == "float_npy" and not cfg.get("manifest") and not any(
+        token in image_input["template"] for token in ("{stem}", "{chip}")
+    ):
+        raise ValueError("float_npy image template requires {stem} or {chip}")
+    native_shape = image_input.get("native_shape")
+    if native_shape is not None and (
+        not isinstance(native_shape, (list, tuple)) or len(native_shape) != 2
+        or any(type(n) is not int or n < 1 for n in native_shape)
+    ):
+        raise ValueError("image_input.native_shape must be [H, W] positive integers")
+    if ds.get("gt_mask_template") and not any(
+        token in ds["gt_mask_template"] for token in ("{stem}", "{chip}")
+    ):
+        raise ValueError("gt_mask_template requires {stem} or {chip}")
     if ad_scale != 1 and ad_kind != "normalized_npy":
         raise ValueError("AD spatial_scale is supported for normalized_npy only")
     if ad_kind == "normalized_npy" and any(ds["ad_output"].get(k) for k in ("raw_template", "normalized_map_template", "calibration_template", "geometry_template")):
