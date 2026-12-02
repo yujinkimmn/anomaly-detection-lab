@@ -9,5 +9,7 @@ dataset:
   # equipment_map: {LOT_DIRECTORY: EQUIPMENT_ALIAS}
   # rootlot_map: {LOT_DIRECTORY: '00001'}
   # split: {mapping: {'00001': train, '00002': val, '00003': test}}
-# Optional external methods are listed as blocked until configured.
+# S15 downloads official SAM weights on first use; set false for offline-only mode.
+sam: {model_type: vit_b, pretrained: true, checkpoint: null}
+# Other missing external resources are reported as blocked.
 strict: false

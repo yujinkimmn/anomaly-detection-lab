@@ -23,6 +23,7 @@ from .metrics import detail_metrics, native_prediction
 from .registry import LEARNED, REGISTRY, SWEEP, methods
 from .reporting import build_report, panel
 from .selection import objective, operating, structures, thresholds
+from .sam_weights import resolve_sam_checkpoint
 
 
 def preflight(m, parts, cfg, ctx, frozen):
@@ -552,6 +553,16 @@ def execute(cfg, out, log):
     table(out / "audit.csv", audit, ["sample_id", "scope", "chip", "issue", "severity"])
     dump(out / "data_audit.json", dict(**counts(entries), issues=audit))
     table(out / "manifest.csv", rows)
+    # Resolve only requested SAM weights, before hashing/config/environment receipts.
+    # Copy the nested config so the resume dry-run cannot mutate its caller.
+    cfg = dict(cfg, sam=dict(cfg["sam"]))
+    sam_error = None
+    if "S15" in ids:
+        try:
+            resolve_sam_checkpoint(cfg["sam"], log)
+        except Blocked as exc:
+            sam_error = str(exc)
+            log(f"S15 blocked: {sam_error}")
     externals = [
         cfg.get("split_file"),
         cfg.get("manifest"),
@@ -749,6 +760,8 @@ def execute(cfg, out, log):
             try:
                 if error:
                     raise Blocked(error)
+                if m == "S15" and sam_error:
+                    raise Blocked(sam_error)
                 preflight(m, parts, cfg, ctx, frozen)
                 statuses[fold, m] = {"status": "ready", "reason": ""}
             except Blocked as exc:

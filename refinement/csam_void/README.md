@@ -280,7 +280,7 @@ Dataset은 config 또는 CLI에서 지정하고 원본·heatmap·GT CSV·mask를
 - [ ] 실데이터에서 S0–S2 실행 및 ROI coverage 분석
 - [ ] PNI refinement 분석 후 S3–S5/S9 및 학습형 refinement 설계
 
-S0–S15 실행 경로를 구현했다. 합성 데이터에서 S0–S14를 실행했으며, S15 실제 추론에는 로컬 SAM checkpoint가 필요하다. 실데이터 성능은 아직 검증하지 않았다. 실제 데이터·장비 식별자·사내 정보는 공개 저장소에 포함하지 않는다.
+S0–S15 실행 경로를 구현했다. 합성 데이터에서 S0–S14를 실행했으며, S15는 로컬 SAM checkpoint 또는 PyTorch Hub의 공식 pretrained weight 자동 다운로드를 지원한다. 실데이터 성능은 아직 검증하지 않았다. 실제 데이터·장비 식별자·사내 정보는 공개 저장소에 포함하지 않는다.
 
 ## 12. 설치와 첫 실행
 
@@ -393,7 +393,19 @@ PaDiM 실행에서 저장한 native `<id>.npy` 및 `<id>_normalized.npy`를 읽�
 |---|---|---|
 | S14 | `--ad-provider-config` YAML의 `checkpoint,sha256,ad_run_id`. Frozen TorchScript가 float32 `1×1×H×W` grayscale을 받아 같은 shape의 유한한 [0,1] map을 반환한다. 전처리·평활화·보정까지 export에 포함한다. | 합성 fixture에서 provider 호출, pretraining, fine-tuning 및 checkpoint 재사용. 실제 AD 모델은 사내에서 검증 필요 |
 | S14 사전 export | 같은 YAML에서 `triplets` CSV 경로와 `sha256`을 지정한다. CSV 열은 `parent_id,rootlot,ad_run_id,provider_hash,image,mask,normalized_map`이며 파일은 CSV 기준이다. | Normal train parent와 provider 일치 여부 확인. Real 학습용 positive map이 없으면 synthetic-only로 표시 |
-| S15 | `sam.model_type`에 `vit_b/l/h` 중 구현의 키(`vit_b`, `vit_l`, `vit_h`)를 지정하고 `--sam-checkpoint`로 로컬 가중치를 연결한다. `sam.sha256`, `sam.mask_prompt` 선택 가능 | 패키지와 prompt·좌표 복원·빈 ROI 경로 검증. 실제 checkpoint 추론 미검증 |
+| S15 | `sam.model_type`에 `vit_b`, `vit_l`, `vit_h` 중 하나를 지정한다. 기본 `sam.pretrained: true`로 공식 가중치를 자동 다운로드/캐시하거나 `--sam-checkpoint`로 로컬 가중치를 연결한다. `sam.sha256`, `sam.mask_prompt` 선택 가능 | 패키지와 prompt·좌표 복원·빈 ROI 경로 검증. 실제 checkpoint 추론 미검증 |
+
+**S15 자동 가중치 설정 (기본값)**
+
+```yaml
+sam:
+  model_type: vit_b
+  pretrained: true
+  checkpoint: null
+  mask_prompt: false
+```
+
+S15 선택 시에만 `torch.hub.get_dir()/checkpoints`에 Meta 공식 weight를 다운로드하고 캐시를 재사용한다. 명시한 `checkpoint` 또는 `--sam-checkpoint`가 우선이며, 잘못된 로컬 경로를 자동 다운로드로 숨기지 않는다. `pretrained: false`는 자동 다운로드를 금지한다. 최초 다운로드에는 네트워크가 필요하며 사내망에서는 승인된 반입 절차를 이용한다. 선택적으로 `sam.sha256`에 신뢰할 수 있는 전체 SHA-256을 지정하면 다운로드와 기존 캐시를 검증한다. 실제 파일 경로와 SHA-256은 기존 fingerprint/environment에 기록하며 frozen-run 검증도 유지한다. 다운로드 실패는 S15 blocked로 기록되고 `--allow-partial`에서는 다른 방법을 실행한다. `--preflight-only`도 S15 가중치를 준비한다. 이전 fingerprint와 달라진 실행은 새 output 디렉터리를 사용한다. Smoke 설정은 `pretrained: false`로 유지한다.
 
 Provider의 기본 `output_space: fusion`은 연구에 사용한 실제 fusion scale을 요구한다. LUT 양자화 전 점수를 반환하는 모델은 `output_space: pre_lut`와 `lut_size: 256`을 지정한다. 이 경우 선형 index 내림 양자화와 설정된 rank 처리가 이어진다. 다른 양자화 규칙은 frozen wrapper에서 정확히 재현한다. SAM은 Meta Segment Anything의 고정 commit과 Apache-2.0 구현을 사용한다. 환경 파일에 패키지 버전과 실제 checkpoint checksum을 기록한다.
 
@@ -408,7 +420,7 @@ python refinement/csam_void/run.py --config results/demo-input/dataset.yaml \
 (cd refinement/csam_void && python -m unittest discover -s tests -v)
 ```
 
-SAM checkpoint가 없는 전체 smoke의 예상 결과는 S0–S14 성공, S15 blocked, 종료 코드 2다. S14의 점수는 fixture 연결 검증용이다. 기본 CPU 환경만 설치했다면 생성 시 `--without-provider`, 실행 시 `--methods classical`을 사용한다. S11–S14 CNN은 stride-1 residual backbone을 사용하며 해상도를 유지한다. `configs/default.yaml`에는 구조별 후보, threshold, FP budget, 학습 budget이 있고 `configs/smoke.yaml`은 짧은 검증용이다.
+자동 다운로드가 비활성화된 전체 smoke에서 SAM checkpoint가 없는 경우 예상 결과는 S0–S14 성공, S15 blocked, 종료 코드 2다. S14의 점수는 fixture 연결 검증용이다. 기본 CPU 환경만 설치했다면 생성 시 `--without-provider`, 실행 시 `--methods classical`을 사용한다. S11–S14 CNN은 stride-1 residual backbone을 사용하며 해상도를 유지한다. `configs/default.yaml`에는 구조별 후보, threshold, FP budget, 학습 budget이 있고 `configs/smoke.yaml`은 짧은 검증용이다.
 
 | 확인 항목 | 확인할 산출물 또는 테스트 |
 |---|---|

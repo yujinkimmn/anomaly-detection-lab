@@ -350,7 +350,7 @@ I = 원본 grayscale pixel intensity, A = anomaly score 또는 명시한 heatmap
 - **분류:** DL / Foundation Model
 - **계산 입력 및 AD 역할:** I는 SAM image input, A/ROI는 prompt 생성
 - **구현 및 탐색:** 고정 SAM checkpoint/구현에 ROI box, A local max positive point, 주변 negative point, 선택 mask prompt 전달. ROI별 후보 mask 중 GT 없이 model confidence 등 사전 고정 규칙으로 선택하고 합집합
-- **필수 조건 / 검증:** checkpoint/local 경로 필수, native mask inverse transform nearest. no prompt→empty. SAM2 등 대안은 별도 ID로 기록; 원본과 다른 해상도에서 평가 금지
+- **필수 조건 / 검증:** checkpoint는 명시적 로컬 경로 또는 공식 pretrained weight 자동 다운로드/캐시로 확보하며 fingerprint 이전에 해시를 기록한다. native mask inverse transform nearest. no prompt→empty. SAM2 등 대안은 별도 ID로 기록; 원본과 다른 해상도에서 평가 금지
 
 
 **후속 입력 ablation (선택 연구; 필수 S0–S15 범위 변경 없음):** S3-I/S4-I/S5-I는 기존 원본 기반 방식, S3-A/S4-A/S5-A는 동일 연산을 A에 적용하는 방식이다. S5-A의 seed 및 region-growing evidence 모두 A를 사용하며 mixed variant는 별도 기록한다. S6-I는 guide=I, S6-A는 guide=A(자기 guided filtering), 두 경우 filtering input=A. 동일 ROI, split, 평가 subset 및 validation 탐색 budget에서 비교한다. 결과에 feature source(I/A), guidance source, ROI 및 score provenance를 기록하고 원본 기반 결과와 proxy 기반 결과를 구분한다.

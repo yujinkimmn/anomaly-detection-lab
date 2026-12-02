@@ -8,3 +8,6 @@ search:
 training: {trials: 1, epochs: 2, patience: 2, batch: 4, blocks: 2, trees: 8, synthetic_per_normal: 2}
 bootstrap: 8
 gallery_limit: 4
+
+# Keep synthetic smoke runs offline and deterministic.
+sam: {pretrained: false}
