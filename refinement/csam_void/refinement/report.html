@@ -10,7 +10,21 @@ figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;fl
 [hidden]{display:none!important}.common-grid,.method-grid{display:grid;gap:12px;margin:12px 0}
 .common-grid{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}.method-grid{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
 .common-grid figure,.method-grid figure{background:white;border:1px solid #d9e2e2;padding:10px;overflow:auto}
-.common-grid img,.method-grid img,.case-body canvas{image-rendering:pixelated;display:block;max-width:100%;height:auto}
+.common-grid img,.method-grid img,.case-body canvas{image-rendering:pixelated;display:block;max-width:none;height:auto}
+.common-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+.method-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr))}
+.common-grid figure,.method-grid figure{min-width:0}
+.matrix-scroll{overflow:auto;max-height:660px;margin:.5rem 0 1rem}
+.matrix-scroll table{min-width:max-content;font-size:13px}
+.matrix-scroll th{position:sticky;top:0;z-index:1;text-align:center}
+.matrix-scroll th:first-child,.matrix-scroll td:first-child{position:sticky;left:0;background:#f3f6f5;z-index:2;text-align:left}
+.matrix-scroll th:first-child{z-index:3}
+.matrix-scroll td{min-width:110px;text-align:left;padding:6px 9px}
+.metric-track{background:#e8efee;height:7px;border-radius:2px;margin-top:3px;overflow:hidden}
+.metric-fill{height:100%;border-radius:2px}
+.metric-na{color:#657780}
+.matrix-title{font-weight:600;margin:.8rem 0 .2rem}
+#sizeChart,#equipmentRecall,#equipmentFP,#runtimeChart{min-width:0}
 .common-grid img[alt="Original"]{cursor:crosshair} .case-body{padding:10px;background:#eff3f3}
 .chip-case{border-bottom:1px solid #d9e2e2;background:white}.gallery input,.gallery button,button{padding:.45rem .6rem;border:1px solid #9bb4b8;border-radius:4px;background:white;color:#193644}
 .chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:16px}.chart-box{background:white;padding:12px;border:1px solid #d9e2e2}
@@ -24,7 +38,7 @@ figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;fl
 <figure><figcaption>Dice vs FP components / image</figcaption><canvas id="dice" width="490" height="225"></canvas></figure></div>
 <h2>Size, equipment and latency</h2>
 <p class="note">Uses selected fold/split/method/operating point. Size charts use native GT component bins. Equipment and latency charts always use the whole cohort for each equipment, not size-filtered estimates.</p>
-<div class="chart-grid"><div id="sizeChart" class="chart-box"></div><div id="equipmentRecall" class="chart-box"></div><div id="equipmentFP" class="chart-box"></div><div id="runtimeChart" class="chart-box"></div></div>
+<div class="chart-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr))"><div id="sizeChart" class="chart-box"></div><div id="equipmentRecall" class="chart-box"></div><div id="equipmentFP" class="chart-box"></div><div id="runtimeChart" class="chart-box"></div></div>
 <h2>Validation search and fixed operating points</h2>
 <p class="note">All successful recorded validation search trials are plotted as candidate points, not an interpolated ROC curve. Test shows only validation-fixed operating points; no test threshold tuning.</p>
 <div class="chart-grid"><div id="searchRecall" class="chart-box"></div><div id="searchDice" class="chart-box"></div></div>
@@ -79,18 +93,45 @@ function frame(id,title,note){
 }
 function empty(box){const p=document.createElement('p');p.textContent='No available observations';box.append(p)}
 function bar(id,title,data,key,unit,formatter){
- const box=frame(id,title,'Each bar: method / group / operating point. Missing metrics are not treated as zero.');
- const valid=data.filter(r=>num(r[key])!==null);if(!valid.length){empty(box);return}
- const h=42+valid.length*22,w=650,left=280,right=55;
- const svg=el('svg',{viewBox:'0 0 '+w+' '+h,role:'img','aria-label':title});
+ const valid=data.filter(r=>num(r[key])!==null);
  const max=unit==='rate'?1:Math.max(.000001,...valid.map(r=>Number(r[key])));
- valid.forEach((r,i)=>{
-   const y=20+i*22,val=Number(r[key]),width=(w-left-right)*Math.max(0,val)/max;
-   const label=r.fold+' / '+r.method+' / '+(r.group||'All')+' / '+r.operating_point;
-   const t=el('text',{x:2,y:y+11,'font-size':10,fill:'#193644'},label);t.append(el('title',{},label));svg.append(t);
-   const rect=el('rect',{x:left,y,width,height:13,fill:color(r.method)});rect.append(el('title',{},label+': '+formatter(val)+(r.gt_components!=null?' · GT N='+r.gt_components:'')));svg.append(rect);
-   svg.append(el('text',{x:left+width+5,y:y+11,'font-size':10,fill:'#193644'},formatter(val)));
- });box.append(svg);
+ const box=frame(id,title,'Rows = methods; columns = groups. Each fold and operating point is separate. Shared scale: 0–'+formatter(max)+'. N/A = unavailable, not zero.');
+ if(!data.length){empty(box);return}
+ const sections=new Map(),bins=['1','2-4','5-9','10-25','26+'];
+ const order=(a,b)=>bins.includes(a)&&bins.includes(b)?bins.indexOf(a)-bins.indexOf(b):a.localeCompare(b,undefined,{numeric:true});
+ for(const r of data){
+  const name=r.fold+' / '+r.operating_point;
+  if(!sections.has(name))sections.set(name,[]);
+  sections.get(name).push(r);
+ }
+ for(const [name,records] of sections){
+  const groups=[...new Set(records.map(r=>r.group||'All'))].sort(order);
+  const methods=[...new Set(records.map(r=>r.method))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  const lookup=new Map(records.map(r=>[JSON.stringify([r.method,r.group||'All']),r]));
+  const heading=document.createElement('div');heading.className='matrix-title';heading.textContent=name;box.append(heading);
+  const wrap=document.createElement('div');wrap.className='matrix-scroll';
+  const table=document.createElement('table');table.setAttribute('aria-label',title+' / '+name);
+  const head=document.createElement('thead'),hr=document.createElement('tr');
+  for(const label of ['Method',...groups]){const th=document.createElement('th');th.textContent=label;hr.append(th)}head.append(hr);table.append(head);
+  const body=document.createElement('tbody');
+  for(const method of methods){
+   const tr=document.createElement('tr'),label=document.createElement('td');label.textContent=method;label.style.fontWeight='600';label.style.color=color(method);tr.append(label);
+   for(const group of groups){
+    const r=lookup.get(JSON.stringify([method,group])),v=num(r?.[key]),td=document.createElement('td');
+    if(v===null){td.textContent='N/A';td.className='metric-na'}
+    else{
+     td.textContent=formatter(v);
+     td.title=[name,method,group,key+' '+formatter(v),r.gt_components!=null?'GT N='+r.gt_components:''].filter(Boolean).join(' · ');
+     const track=document.createElement('div'),fill=document.createElement('div');
+     track.className='metric-track';fill.className='metric-fill';fill.style.width=(100*Math.max(0,v)/max)+'%';fill.style.backgroundColor=color(method);
+     track.append(fill);td.append(track);
+    }
+    tr.append(td);
+   }
+   body.append(tr);
+  }
+  table.append(body);wrap.append(table);box.append(wrap);
+ }
 }
 function scatter(id,title,data,key){
  const box=frame(id,title,'Hover a point for its fold, method, source, trial or operating point.');
@@ -134,12 +175,24 @@ function renderExtra(){
  }
  if(!groups.size)empty(root);
 }
+function isNativeImage(im){
+ let section=im.closest('.common-grid,.method-grid');
+ while(section&&section.tagName!=='H4')section=section.previousElementSibling;
+ return !!section?.textContent.startsWith('Native evaluation grid')||/(?:\/native\/|\/native_panels\/)/.test(im.dataset.src||'');
+}
+function fullImageZoom(im,d){
+ const panes=Number(im.dataset.panes)||1,w=im.naturalWidth/panes;
+ const setting=d.querySelector('.native-zoom')?.value||'auto';
+ const factor=isNativeImage(im)?(setting==='auto'?Math.max(1,Math.min(8,Math.ceil(220/w))):Number(setting)):1;
+ im.style.width=(im.naturalWidth*factor)+'px';
+ im.style.height=(im.naturalHeight*factor)+'px';
+}
 function cropCase(d){
  const fraction=Number(d.querySelector('.crop-width').value),center=d.cropCenter||[.5,.5];
  d.querySelectorAll('img[data-panes]').forEach(im=>{
   if(!im.complete||!im.naturalWidth)return;
   const fig=im.parentElement;let canvas=fig.querySelector('canvas');
-  if(!fraction){im.hidden=false;if(canvas)canvas.hidden=true;return}
+  if(!fraction){fullImageZoom(im,d);im.hidden=false;if(canvas)canvas.hidden=true;return}
   if(!canvas){canvas=document.createElement('canvas');fig.append(canvas);canvas.addEventListener('click',()=>{d.querySelector('.crop-width').value='0';cropCase(d)})}
   const panes=Number(im.dataset.panes),w=im.naturalWidth/panes,h=im.naturalHeight;
   const cw=Math.max(1,Math.round(w*fraction)),ch=Math.max(1,Math.round(h*fraction));
@@ -164,6 +217,13 @@ document.querySelectorAll('.gallery').forEach(g=>{
  search.oninput=kind.onchange=()=>{page=0;refresh()};
  g.querySelector('.prev-page').onclick=()=>{page--;refresh()};g.querySelector('.next-page').onclick=()=>{page++;refresh()};
  cases.forEach(d=>{
+  if([...d.querySelectorAll('img[data-panes]')].some(isNativeImage)){
+   const label=document.createElement('label'),sel=document.createElement('select');
+   label.textContent='Native full-chip zoom';sel.className='native-zoom';
+   for(const [v,t] of [['auto','Auto (about 220 px / pane)'],['1','1×'],['2','2×'],['3','3×'],['4','4×'],['6','6×'],['8','8×']])sel.add(new Option(t,v));
+   label.append(sel);d.querySelector('.crop-reset').after(label);
+   sel.onchange=()=>cropCase(d);
+  }
   d.addEventListener('toggle',()=>{if(d.open)d.querySelectorAll('img[data-src]').forEach(im=>{if(!im.hasAttribute('src')){im.onload=()=>cropCase(d);im.src=im.dataset.src}})});
   d.querySelector('.crop-width').onchange=()=>cropCase(d);
   d.querySelector('.crop-reset').onclick=()=>{d.querySelector('.crop-width').value='0';d.cropCenter=[.5,.5];cropCase(d)};
