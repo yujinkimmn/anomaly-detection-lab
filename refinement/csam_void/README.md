@@ -434,6 +434,14 @@ python refinement/csam_void/run.py --config results/demo-input/dataset.yaml \
 | 시각 비교 | `index.html`과 fold별 `report.html`. 동일 test chip의 GT·원본 heatmap·prior·mask·TP/FP/FN, S0/S1 대비 유실·신규·FP 증감. 결함 mask가 없는 chip에는 GT 미주석 표시 |
 | 실패 격리·재현 | `run_status.json`, `run.log`, `environment.json`, 학습 history와 checkpoint. Strict/partial, test GT 교란, 재실행, frozen-run, fingerprint 변경을 integration test로 확인 |
 
+### S15 CUDA deterministic 설정
+
+`CUBLAS_WORKSPACE_CONFIG=:4096:8`는 PyTorch/CUDA 초기화 이전에 실제 Python 실행 프로세스 환경에 전달해야 한다. 이 변수는 cuBLAS 관련 조건이며 모든 CUDA 연산에 대한 deterministic 보장을 제공하지 않는다.
+
+S11–S14는 strict deterministic 설정을 유지하고 각 방법 실행 후 이전 PyTorch 전역 상태로 복구한다. S15는 기본 `sam.deterministic_policy: warn_only`로 deterministic 구현이 있으면 사용하고 PyTorch가 deterministic 미지원 연산을 경고로 처리하도록 한다. 엄격한 재현성이 필요한 실험은 `sam.deterministic_policy: strict`로 설정한다. Warn-only는 완전한 deterministic 결과를 보장하지 않으며 다른 CUDA/설치/체크포인트 오류는 계속 실패 처리한다. 적용 정책 및 실제 프로세스의 cuBLAS 환경 변수는 run.log, environment.json에 기록한다. 방법별 정책은 params.json에 기록한다.
+
+기존 run은 소스/config fingerprint 검증 때문에 새 코드로 resume하지 말고, 동일 config에 `--methods S15 --out <새로운_결과_경로>`를 사용한다.
+
 ### 시각화 리포트 사용법
 
 - 원격 실행 후 로컬 PC에서 확인할 때는 `index.html` 하나만 복사하면 된다. 모든 gallery PNG를 손실 없는 Base64 data URI로 HTML에 포함하며, 그래프/필터/검색/동기화 crop은 외부 파일이나 서버 없이 작동한다. PNG 원본 픽셀은 변경하지 않는다. 원격 run 디렉터리의 기존 CSV/JSON/NPY 및 PNG 파일은 그대로 유지하며, fold별 `report.html`은 상대 경로를 사용하는 원격 상세 리포트다. 단독 index에서는 깨질 수 있는 원시 파일 링크 대신 안내를 표시한다.
