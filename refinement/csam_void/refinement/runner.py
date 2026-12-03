@@ -1,11 +1,13 @@
 """Preflight, isolated fitting, validation search, frozen evaluation and resumable local artifacts."""
 
+import os
 import platform
 import re
 import shutil
 import sys
 import time
 import traceback
+from contextlib import contextmanager
 from dataclasses import replace
 from importlib import import_module, metadata
 from pathlib import Path
@@ -24,6 +26,27 @@ from .registry import LEARNED, REGISTRY, SWEEP, methods
 from .reporting import build_report, panel
 from .selection import objective, operating, structures, thresholds
 from .sam_weights import resolve_sam_checkpoint
+
+
+@contextmanager
+def method_determinism(method, cfg, log=lambda message: None):
+    """Scope PyTorch global deterministic settings to a single method."""
+    if method not in {"S11", "S12", "S13", "S14", "S15"}:
+        yield
+        return
+    import torch
+
+    policy = cfg["sam"].get("deterministic_policy", "warn_only") if method == "S15" else "strict"
+    if policy not in ("strict", "warn_only"):
+        raise ValueError("sam.deterministic_policy must be strict or warn_only")
+    previous = torch.are_deterministic_algorithms_enabled()
+    previous_warn = torch.is_deterministic_algorithms_warn_only_enabled()
+    log(f"{method} deterministic_policy={policy}; CUBLAS_WORKSPACE_CONFIG={os.environ.get('CUBLAS_WORKSPACE_CONFIG', '<unset>')}")
+    try:
+        torch.use_deterministic_algorithms(True, warn_only=policy == "warn_only")
+        yield
+    finally:
+        torch.use_deterministic_algorithms(previous, warn_only=previous_warn)
 
 
 def preflight(m, parts, cfg, ctx, frozen):
@@ -378,6 +401,7 @@ def evaluate_method(m, parts, cfg, ctx, dest, frozen):
         "native_projection": "max score / any mask per native pixel" if cfg["dataset"].get("processing_grid") == "upsampled" else "identity",
         "seed": cfg["seed"],
         "training_mode": getattr(models[ops[primary]["structure"]], "mode", None),
+        "deterministic_policy": (cfg["sam"].get("deterministic_policy", "warn_only") if m == "S15" else "strict" if m in {"S11", "S12", "S13", "S14"} else None),
     }
     params["score_semantics"] = {
         "S0": "binary AD/proxy mask",
@@ -667,6 +691,8 @@ def execute(cfg, out, log):
             "packages": available,
             "sam_commit": "6fdee8f2727f4506cfbbe553e23b895e27956588",
             "sam_license": "Apache-2.0",
+            "sam_deterministic_policy": cfg["sam"].get("deterministic_policy", "warn_only"),
+            "cublas_workspace_config": os.environ.get("CUBLAS_WORKSPACE_CONFIG"),
             "sam_checkpoint_hash": hashes.get(cfg["sam"].get("checkpoint")),
         },
     )
@@ -811,7 +837,8 @@ def execute(cfg, out, log):
                     if intact:
                         status.update(previous)
                     else:
-                        status.update(evaluate_method(m, parts, cfg, ctx, d, frozen))
+                        with method_determinism(m, cfg, log):
+                            status.update(evaluate_method(m, parts, cfg, ctx, d, frozen))
                         dump(
                             receipt,
                             {
