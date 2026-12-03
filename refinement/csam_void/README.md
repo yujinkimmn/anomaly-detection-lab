@@ -437,6 +437,8 @@ python refinement/csam_void/run.py --config results/demo-input/dataset.yaml \
 ### 시각화 리포트 사용법
 
 - `index.html`에서 fold/split/method/equipment/size/operating point를 선택한다. 기본은 test와 primary point이며, size별 Recall, 장비별 Recall/FP, feature+refine latency, 전체 validation 탐색 후보 및 test의 validation-fixed 운영점, 기록된 학습 loss를 비교한다. Size는 native 기준이며 해당 GT가 없으면 N/A이다. 탐색 산점도는 모든 기록된 후보이지 test threshold sweep이나 보간된 ROC 곡선이 아니다.
+- 크기별/장비별/latency 그래프는 방법을 행, 크기 또는 장비를 열로 표시하는 압축형 비교 매트릭스로 구성한다. 동일 fold의 primary 운영점은 방법별 실제 운영점이 달라도 한 매트릭스에서 비교하며 셀의 tooltip에 실제 operating point를 표시한다. 다른 운영점은 분리한다. 셀 막대는 그래프 내 공통 축을 사용하며 N/A는 0과 구분한다.
+- Native full-chip zoom은 pane당 약 220px를 목표로 1–8배 정수배 자동 확대한다. 수동 1/2/3/4/6/8배 변경도 가능하며 working upsampled grid는 원래 크기를 유지한다. 큰 패널은 내부 스크롤로 확인한다. Crop 및 reset은 기존과 동일하다.
 - Paired test chips에서 chip 파일명, sample ID, rootlot, wafer, equipment 또는 GT label을 검색하거나 improved/regressed/lost/new/normal FP 등 사례 유형을 선택한다. `gallery_limit`는 페이지당 chip 수로 사용되며 전체 test chip을 검색할 수 있다. 이미지는 사례를 열 때 읽는다.
 - 공통 원본/GT/prior/ROI와 방법별 score/mask/overlay를 그리드로 배치한다. Original의 관심 위치를 클릭하면 다른 방법 및 격자에서 동일한 상대 위치의 crop을 표시한다. Full chip 또는 Reset crop으로 돌아간다.
 - 확대 격자에서 새로 실행한 경우 `test/native_panels/`와 `gallery/<sample_id>/native/`를 추가 생성한다. Native score는 max, mask/ROI는 OR, 배경 원본은 area 평균으로 환원하며 GT는 native annotation을 사용한다. 기존 run에 이 PNG가 없으면 native panel 미제공을 표시한다. 시각화는 primary test prediction만 사용하며 모델 선택이나 평가 수치는 수정하지 않는다.
