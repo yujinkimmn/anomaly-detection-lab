@@ -95,12 +95,12 @@ function empty(box){const p=document.createElement('p');p.textContent='No availa
 function bar(id,title,data,key,unit,formatter){
  const valid=data.filter(r=>num(r[key])!==null);
  const max=unit==='rate'?1:Math.max(.000001,...valid.map(r=>Number(r[key])));
- const box=frame(id,title,'Rows = methods; columns = groups. Each fold and operating point is separate. Shared scale: 0–'+formatter(max)+'. N/A = unavailable, not zero.');
+ const box=frame(id,title,'Rows = methods; columns = groups. Each fold and operating point is separate (Primary aligns each method’s selected point). Shared scale: 0–'+formatter(max)+'. N/A = unavailable, not zero.');
  if(!data.length){empty(box);return}
  const sections=new Map(),bins=['1','2-4','5-9','10-25','26+'];
  const order=(a,b)=>bins.includes(a)&&bins.includes(b)?bins.indexOf(a)-bins.indexOf(b):a.localeCompare(b,undefined,{numeric:true});
  for(const r of data){
-  const name=r.fold+' / '+r.operating_point;
+  const name=r.fold+' / '+(filters.operating_point.value==='Primary'?'Primary':r.operating_point);
   if(!sections.has(name))sections.set(name,[]);
   sections.get(name).push(r);
  }
@@ -121,7 +121,7 @@ function bar(id,title,data,key,unit,formatter){
     if(v===null){td.textContent='N/A';td.className='metric-na'}
     else{
      td.textContent=formatter(v);
-     td.title=[name,method,group,key+' '+formatter(v),r.gt_components!=null?'GT N='+r.gt_components:''].filter(Boolean).join(' · ');
+     td.title=[name,method,group,'Point: '+r.operating_point,key+' '+formatter(v),r.gt_components!=null?'GT N='+r.gt_components:''].filter(Boolean).join(' · ');
      const track=document.createElement('div'),fill=document.createElement('div');
      track.className='metric-track';fill.className='metric-fill';fill.style.width=(100*Math.max(0,v)/max)+'%';fill.style.backgroundColor=color(method);
      track.append(fill);td.append(track);
