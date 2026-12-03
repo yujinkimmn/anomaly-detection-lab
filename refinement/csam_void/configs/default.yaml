@@ -57,4 +57,4 @@ training:
   synthetic_per_normal: 6
 bootstrap: 1000
 gallery_limit: 12
-sam: {model_type: vit_b, pretrained: true, checkpoint: null, mask_prompt: false}
+sam: {model_type: vit_b, pretrained: true, checkpoint: null, mask_prompt: false, deterministic_policy: warn_only}
