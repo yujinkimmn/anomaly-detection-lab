@@ -1,4 +1,7 @@
 """Regression coverage for report-only visualization changes."""
+import base64
+import re
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,9 +11,9 @@ from unittest.mock import patch
 import cv2
 import numpy as np
 
-from refinement.io_utils import table
+from refinement.io_utils import dump, table
 from refinement.methods.classical import Prediction
-from refinement.reporting import extra_series, gallery, panel
+from refinement.reporting import build_report, extra_series, gallery, panel, write_portable_report
 
 
 class ReportingDashboardTests(unittest.TestCase):
@@ -62,6 +65,51 @@ class ReportingDashboardTests(unittest.TestCase):
             self.assertIn("chip_&lt;test&gt;.png", html)
             self.assertIn("GT not annotated", html)
             self.assertIn("Native panels unavailable", html)
+
+    def test_index_is_portable_but_fold_report_keeps_local_links(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "run"
+            fold = out / "pooled"
+            method = fold / "S1"
+            dump(out / "config.json", {"gallery_limit": 12, "search": {"primary_fp": 0.5}})
+            dump(out / "results.json", [])
+            dump(out / "run_status.json", [{"fold": "pooled", "method": "S1", "status": "ok"}])
+            dump(method / "params.json", {"primary": "fixed"})
+            table(method / "test/per_image.csv", [{"sample_id": "a", "operating_point": "fixed",
+                "label": 1, "gt_raw": "abnormal", "pixel_gt_status": "missing"}])
+            table(method / "test/components.csv", [], ["sample_id", "operating_point", "gt_id"])
+            image = np.arange(12, dtype=np.uint8).reshape(3, 4)
+            sample = SimpleNamespace(id="a", image=image.astype(np.float32) / 255,
+                normalized_map=None, pred_mask=None)
+            entry = SimpleNamespace(sample=sample, gt=None, row={})
+            panel(method / "test/panels", entry,
+                Prediction(np.zeros_like(image, dtype=np.float32), image > 6),
+                {"fold_dir": fold})
+            expected = [(fold / "gallery/a/original.png").read_bytes(),
+                        (method / "test/panels/a.png").read_bytes()]
+            build_report(out)
+            moved = root / "copied.html"
+            shutil.copy2(out / "index.html", moved)
+            linked = (fold / "report.html").read_text(encoding="utf-8")
+            shutil.rmtree(out)
+            html = moved.read_text(encoding="utf-8")
+            encoded = re.findall(r'data-src="data:image/png;base64,([^"]+)"', html)
+            self.assertEqual([base64.b64decode(x) for x in encoded], expected)
+            self.assertEqual(re.findall(r'href="([^"]+)"', html), ["#gallery-pooled"])
+            self.assertIn('data-src="../pooled/gallery/a/original.png"', linked)
+            self.assertIn('data-src="../pooled/S1/test/panels/a.png"', linked)
+
+    def test_portable_writer_does_not_replace_report_on_missing_png(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            report = out / "index.html"
+            report.write_text("existing report", encoding="utf-8")
+            with self.assertRaises(FileNotFoundError):
+                write_portable_report(report,
+                    '<img loading="lazy" data-panes="1" data-src="missing.png">', out)
+            self.assertEqual(report.read_text(encoding="utf-8"), "existing report")
+            self.assertEqual(list(out.iterdir()), [report])
 
     def test_extra_series_reads_only_existing_success_artifacts(self):
         with tempfile.TemporaryDirectory() as tmp:
