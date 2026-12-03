@@ -235,6 +235,7 @@ def gallery(out, fold, methods, limit, prefix):
         search = " ".join([sid, chip, r.get("rootlot", ""), r.get("equipment", ""), r["gt_raw"], m.get("wafer", "")])
         native_html = ('<h4>Native evaluation grid (max score / OR mask)</h4>' + grid(True)) if native_available else (
             '<p class="note">Native panels unavailable for this saved run; rerun to generate them.</p>' if scale > 1 else "")
+        working_title = 'Native evaluation grid (working = native)' if m.get('processing_scale') == '1' and not native_available else 'Working grid'
         content.append(
             f'<details class="chip-case" data-search="{escape(search)}" data-categories="{escape("|".join(cats))}" '
             f'data-equipment="{escape(r.get("equipment", ""))}" data-gt="{escape(r["gt_raw"])}" hidden>'
@@ -245,7 +246,7 @@ def gallery(out, fold, methods, limit, prefix):
             '<option value=".125">1/8 chip</option><option value=".25">1/4 chip</option>'
             '<option value=".5">1/2 chip</option></select></label>'
             '<button type="button" class="crop-reset">Reset crop</button>'
-            '<h4>Working grid</h4>' + grid() + native_html + '</div></details>')
+            f'<h4>{working_title}</h4>' + grid() + native_html + '</div></details>')
     totals = " · ".join(f"{escape(k)} {len(v)}" for k, v in sorted(groups.items()))
     opts = '<option value="">All cases</option>' + "".join(f'<option>{escape(k)}</option>' for k in sorted(groups))
     return (f'<section class="gallery" data-page-size="{max(1, int(limit))}"><h3>{escape(fold)}</h3>'
