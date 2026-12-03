@@ -374,7 +374,7 @@ dataset:
 - `normalization: unknown`은 정규화 범위의 provenance 미확인을 뜻한다. normalized_npy는 제공된 [0,1] 값을 직접 사용한다. 원래 AD mask 또는 확인된 global threshold가 없다면 ROI는 validation-fit score proxy로 표시한다. `global_confirmed`는 실제 전역 scale이 확인된 경우에만 사용한다.
 - 해당 입력 모드는 padding/crop 없이 전체 chip 영역이 정확히 대응하는 export만 지원한다. 원본 H,W와 설정 배율에 맞지 않으면 차단한다. Native AD mask template은 확대 격자에서 nearest-neighbor로 확장된다.
 - 확대 격자의 radius/window/LoG sigma 등은 working-grid pixel 단위이며 native 설정을 물리적으로 동일하게 환산하지 않는다. S14는 synthetic insertion 크기와 provider의 확대 격자 검증이 필요하므로 확대 모드에서 명시적으로 차단한다. 다른 방법의 실데이터 및 속도·메모리는 별도 검증 대상이다. Frozen-run은 입력/격자 설정이 같아야 한다.
-- `--save-maps` 사용 시 기존 score/mask는 working-grid 해상도로 저장하고, 확대 모드에서는 `*_native_score.npy`, `*_native_mask.png`도 추가로 저장한다. HTML gallery는 working grid, 지표는 native grid 기준이다.
+- `--save-maps` 사용 시 기존 score/mask는 working-grid 해상도로 저장하고, 확대 모드에서는 `*_native_score.npy`, `*_native_mask.png`도 추가로 저장한다. HTML gallery는 working grid와 (새 실행에서 생성한) native grid를 모두 표시하며, 지표는 native grid 기준이다.
 - CLI에서는 `--processing-grid native|upsampled`, `--image-input-kind float_npy`, `--image-template`, `--image-scale 4`, `--ad-output-kind normalized_npy`, `--ad-spatial-scale 4`를 지원한다. AD map 경로 template은 YAML에서 지정한다.
 
 **기존 PaDiM export.** 아래 adapter는 기존 manifest 물리적 행 ID, 실제 원본 경로, split audit, scores의 장비·lot·label을 대조한다. 이동한 파일은 `--root-mapping` JSON으로 명시한다. 기존 lot 필드가 5자리 rootlot과 다르면 `--rootlot-mapping` JSON을 제공한다.
@@ -435,6 +435,10 @@ python refinement/csam_void/run.py --config results/demo-input/dataset.yaml \
 | 실패 격리·재현 | `run_status.json`, `run.log`, `environment.json`, 학습 history와 checkpoint. Strict/partial, test GT 교란, 재실행, frozen-run, fingerprint 변경을 integration test로 확인 |
 
 ### 시각화 리포트 사용법
+
+- 원격 실행 후 로컬 PC에서 확인할 때는 `index.html` 하나만 복사하면 된다. 모든 gallery PNG를 손실 없는 Base64 data URI로 HTML에 포함하며, 그래프/필터/검색/동기화 crop은 외부 파일이나 서버 없이 작동한다. PNG 원본 픽셀은 변경하지 않는다. 원격 run 디렉터리의 기존 CSV/JSON/NPY 및 PNG 파일은 그대로 유지하며, fold별 `report.html`은 상대 경로를 사용하는 원격 상세 리포트다. 단독 index에서는 깨질 수 있는 원시 파일 링크 대신 안내를 표시한다.
+- 모든 test chip의 이미지가 포함되므로 `index.html` 크기는 포함 PNG 합계의 약 1.33배에 HTML 및 수치 데이터 용량을 더한 크기가 될 수 있다. `gallery_limit`는 페이지 크기일 뿐 포함되는 chip 수를 제한하지 않는다. 대규모 실험에서는 파일 크기와 브라우저 메모리를 고려한다. 기존 결과는 원격에서 아래 HTML 재생성 명령을 실행하면 새 형식으로 변환할 수 있으며, 이미 누락된 PNG는 복구하지 못한다.
+
 
 - `index.html`에서 fold/split/method/equipment/size/operating point를 선택한다. 기본은 test와 primary point이며, size별 Recall, 장비별 Recall/FP, feature+refine latency, 전체 validation 탐색 후보 및 test의 validation-fixed 운영점, 기록된 학습 loss를 비교한다. Size는 native 기준이며 해당 GT가 없으면 N/A이다. 탐색 산점도는 모든 기록된 후보이지 test threshold sweep이나 보간된 ROC 곡선이 아니다.
 - 크기별/장비별/latency 그래프는 방법을 행, 크기 또는 장비를 열로 표시하는 압축형 비교 매트릭스로 구성한다. 동일 fold의 primary 운영점은 방법별 실제 운영점이 달라도 한 매트릭스에서 비교하며 셀의 tooltip에 실제 operating point를 표시한다. 다른 운영점은 분리한다. 셀 막대는 그래프 내 공통 축을 사용하며 N/A는 0과 구분한다.
