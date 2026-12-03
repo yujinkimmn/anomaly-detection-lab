@@ -1,9 +1,12 @@
 """Build offline HTML from numerical artifacts. Gallery selection never feeds model selection."""
 
 import argparse
+import base64
 import json
+import re
+import tempfile
 from collections import Counter, defaultdict
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 
 import cv2
@@ -249,7 +252,7 @@ def gallery(out, fold, methods, limit, prefix):
             f'<h4>{working_title}</h4>' + grid() + native_html + '</div></details>')
     totals = " · ".join(f"{escape(k)} {len(v)}" for k, v in sorted(groups.items()))
     opts = '<option value="">All cases</option>' + "".join(f'<option>{escape(k)}</option>' for k in sorted(groups))
-    return (f'<section class="gallery" data-page-size="{max(1, int(limit))}"><h3>{escape(fold)}</h3>'
+    return (f'<section class="gallery" id="gallery-{escape(fold)}" data-page-size="{max(1, int(limit))}"><h3>{escape(fold)}</h3>'
             f'<p>{totals}</p><label>Chip / lot / equipment / GT <input class="chip-search" type="search"></label>'
             f'<label>Case type <select class="case-filter">{opts}</select></label>'
             '<button type="button" class="prev-page">Previous</button> <button type="button" class="next-page">Next</button> '
@@ -274,6 +277,37 @@ def extra_series(out, states):
             for row in read_csv(path):
                 histories.append(dict(row, fold=fold, method=method))
     return dict(trials=trials, histories=histories)
+
+def write_portable_report(path, html, out):
+    """Embed original PNG bytes, holding only one encoded image at a time.
+
+    Keep data-src for lazy loading and synchronized crop. The index can be
+    moved to any directory or opened offline by itself.
+    """
+    path, root = Path(path), Path(out).resolve()
+    pattern = re.compile(r'(<img loading="lazy" data-panes="\d+" data-src=")([^"]+)(")')
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=".report-", suffix=".tmp",
+            delete=False,
+        ) as stream:
+            tmp = Path(stream.name)
+            start = 0
+            for match in pattern.finditer(html):
+                image = (root / unescape(match.group(2))).resolve()
+                if not image.is_relative_to(root) or image.suffix.lower() != ".png":
+                    raise ValueError(f"invalid gallery image path: {image}")
+                stream.write(html[start:match.start(2)])
+                stream.write("data:image/png;base64,")
+                stream.write(base64.b64encode(image.read_bytes()).decode("ascii"))
+                start = match.end(2)
+            stream.write(html[start:])
+        tmp.replace(path)
+    finally:
+        if tmp is not None and tmp.exists():
+            tmp.unlink()
+
 
 def build_report(out):
     out = Path(out)
@@ -402,6 +436,9 @@ def build_report(out):
         ]:
             if (out / file).is_file():
                 links.append(f'<a href="{prefix}{file}">{file}</a>')
+        if selected is None:
+            links = ['<span>Standalone report · all gallery PNGs embedded · raw CSV/JSON files remain in the run directory.</span>']
+            links.extend(f'<a href="#gallery-{escape(f)}">{escape(f)} gallery</a>' for f in targets)
         paired = []
         for f in targets:
             stats = defaultdict(Counter)
@@ -463,6 +500,8 @@ def build_report(out):
                     + " · ".join(anchors)
                     + "</li>"
                 )
+        if selected is None:
+            artifacts = ["<li>Raw numerical files are retained on the run machine. All dashboard charts and gallery images are included in this HTML.</li>"]
         states_html = "".join(
             "<tr>"
             + "".join(
@@ -482,9 +521,10 @@ def build_report(out):
             .replace("@@GALLERY@@", galleries)
             .replace("@@BUDGET@@", str(cfg["search"]["primary_fp"]))
         )
-        (out / selected / "report.html" if selected else out / "index.html").write_text(
-            html, encoding="utf-8"
-        )
+        if selected is None:
+            write_portable_report(out / "index.html", html, out)
+        else:
+            (out / selected / "report.html").write_text(html, encoding="utf-8")
 
 
 if __name__ == "__main__":
