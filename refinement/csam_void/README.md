@@ -444,6 +444,9 @@ S11–S14는 strict deterministic 설정을 유지하고 각 방법 실행 후 �
 
 ### 시각화 리포트 사용법
 
+- Paired test chips는 첫 번째 저장 이미지가 있는 chip을 기본으로 펼쳐서 표시한다. `index.html`의 PNG는 실제 `<img src>`에 포함되므로 JavaScript가 비활성화되어도 첫 샘플 및 접기/펼치기 동작을 볼 수 있다(검색/필터/crop은 JavaScript 필요). Fold별 이미지 수, 이미지가 저장된 chip 수, 예상 PNG 누락 수 및 실패/미실행 원인을 화면에 표시한다. 샘플이 없으면 `run_status.json`, fold의 `test/per_image.csv`, `gallery/`, `test/panels/`를 확인한다. 기존 HTML 재생성 시 원본 결과 폴더 전체가 원격에 남아 있어야 한다.
+
+
 - 원격 실행 후 로컬 PC에서 확인할 때는 `index.html` 하나만 복사하면 된다. 모든 gallery PNG를 손실 없는 Base64 data URI로 HTML에 포함하며, 그래프/필터/검색/동기화 crop은 외부 파일이나 서버 없이 작동한다. PNG 원본 픽셀은 변경하지 않는다. 원격 run 디렉터리의 기존 CSV/JSON/NPY 및 PNG 파일은 그대로 유지하며, fold별 `report.html`은 상대 경로를 사용하는 원격 상세 리포트다. 단독 index에서는 깨질 수 있는 원시 파일 링크 대신 안내를 표시한다.
 - 모든 test chip의 이미지가 포함되므로 `index.html` 크기는 포함 PNG 합계의 약 1.33배에 HTML 및 수치 데이터 용량을 더한 크기가 될 수 있다. `gallery_limit`는 페이지 크기일 뿐 포함되는 chip 수를 제한하지 않는다. 대규모 실험에서는 파일 크기와 브라우저 메모리를 고려한다. 기존 결과는 원격에서 아래 HTML 재생성 명령을 실행하면 새 형식으로 변환할 수 있으며, 이미 누락된 PNG는 복구하지 못한다.
 
