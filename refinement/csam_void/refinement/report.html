@@ -26,7 +26,7 @@ figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;fl
 .matrix-title{font-weight:600;margin:.8rem 0 .2rem}
 #sizeChart,#equipmentRecall,#equipmentFP,#runtimeChart{min-width:0}
 .common-grid img[alt="Original"]{cursor:crosshair} .case-body{padding:10px;background:#eff3f3}
-.chip-case{border-bottom:1px solid #d9e2e2;background:white}.gallery input,.gallery button,button{padding:.45rem .6rem;border:1px solid #9bb4b8;border-radius:4px;background:white;color:#193644}
+.gallery-count{padding:.6rem;background:#e8efee}.missing-image{color:#8a3d22;border:1px dashed #c9a391;padding:.6rem}.chip-case{border-bottom:1px solid #d9e2e2;background:white}.gallery input,.gallery button,button{padding:.45rem .6rem;border:1px solid #9bb4b8;border-radius:4px;background:white;color:#193644}
 .chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:16px}.chart-box{background:white;padding:12px;border:1px solid #d9e2e2}
 .chart-box svg{width:100%;height:auto}.chart-box h3{font-size:1rem}.chart-box p{font-size:.85rem}
 @media(max-width:600px){body{padding:.7rem}.method-grid,.chart-grid{grid-template-columns:1fr}}
@@ -46,7 +46,7 @@ figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;fl
 <h2>Execution status</h2><table><thead><tr><th>Fold<th>Method<th>Status<th>Reason</tr></thead><tbody>@@STATUS@@</tbody></table>
 <details><summary>Validation trials and full numerical results</summary><ul>@@ARTIFACTS@@</ul></details>
 <h2>Changes from baseline</h2><div class="scroll"><table><thead><tr><th>Test fold<th>Baseline<th>Method<th>Retained<th>Lost<th>New<th>Missed by both<th>Δ FP components<th>Merges<th>Splits</tr></thead><tbody>@@PAIRED@@</tbody></table></div>
-<h2>Paired test chips</h2><p>Each case compares the same chip across successful methods. Working grid and native evaluation grid are labeled separately. Native panels are available for new upsampled runs; old runs retain their saved working-grid panels. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. Images preserve pixel edges. The synchronized crop does not alter predictions or metrics. Counts below are unique chips per case type across paired comparisons.</p>
+<h2>Paired test chips</h2><noscript><p>JavaScript is disabled: sample images and expandable chips remain available; interactive filters and crop require JavaScript.</p></noscript><p>Each case compares the same chip across successful methods. Working grid and native evaluation grid are labeled separately. Native panels are available for new upsampled runs; old runs retain their saved working-grid panels. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. Images preserve pixel edges. The synchronized crop does not alter predictions or metrics. Counts below are unique chips per case type across paired comparisons.</p>
 @@GALLERY@@</main>
 <script id="data" type="application/json">@@ROWS@@</script>
 <script id="extra" type="application/json">@@EXTRA@@</script>
@@ -224,7 +224,14 @@ document.querySelectorAll('.gallery').forEach(g=>{
    label.append(sel);d.querySelector('.crop-reset').after(label);
    sel.onchange=()=>cropCase(d);
   }
-  d.addEventListener('toggle',()=>{if(d.open)d.querySelectorAll('img[data-src]').forEach(im=>{if(!im.hasAttribute('src')){im.onload=()=>cropCase(d);im.src=im.dataset.src}})});
+  d.querySelectorAll('img[data-panes]').forEach(im=>{
+   const failed=()=>{if(im.parentElement.querySelector('.missing-image'))return;const msg=document.createElement('p');msg.className='missing-image';msg.textContent='Image could not be decoded or loaded: '+im.alt;im.parentElement.append(msg)};
+   im.addEventListener('load',()=>{if(d.open)cropCase(d)});
+   im.addEventListener('error',failed);
+   if(!im.hasAttribute('src')&&im.dataset.src)im.src=im.dataset.src;
+   if(im.complete){if(im.naturalWidth&&d.open)fullImageZoom(im,d);else if(!im.naturalWidth&&im.getAttribute('src'))failed()}
+  });
+  d.addEventListener('toggle',()=>{if(d.open)cropCase(d)});
   d.querySelector('.crop-width').onchange=()=>cropCase(d);
   d.querySelector('.crop-reset').onclick=()=>{d.querySelector('.crop-width').value='0';d.cropCenter=[.5,.5];cropCase(d)};
   d.querySelectorAll('img[alt="Original"]').forEach(im=>im.onclick=e=>{const r=im.getBoundingClientRect();d.cropCenter=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];if(d.querySelector('.crop-width').value==='0')d.querySelector('.crop-width').value='.125';cropCase(d)});
