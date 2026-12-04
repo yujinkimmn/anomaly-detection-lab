@@ -450,7 +450,7 @@ S11–S14는 strict deterministic 설정을 유지하고 각 방법 실행 후 �
 
 ### 시각화 리포트 사용법
 
-- Paired test chips의 좌측은 Original, GT, 기존 AD anomaly map을 고정한다. 원본 컬러 heatmap이 저장되어 있으면 우선 사용하고 없으면 normalized AD prior(네이티브에서는 max projection)를 명시해 표시한다. 오른쪽에는 checkbox로 선택한 S0–S15 결과만 가로로 배치하며, 가로 scrollbar 또는 좌우 화살표를 사용한다. 성공한 방법만 선택 가능하다. 기본 선택은 S0/S1과 첫 번째 사용 가능한 후보이며, 선택은 해당 fold의 모든 chip 및 working/native grid에 동일하게 적용된다. AD ROI 및 추가 prior는 접힌 Additional AD references에서 확인한다. 원본·GT·방법 패널의 확대와 crop은 동일 위치 및 표시 크기를 사용한다.
+- Paired test chips의 좌측은 Original, GT, 기존 AD anomaly map을 고정한다. 원본 컬러 heatmap이 저장되어 있으면 우선 사용하고 없으면 normalized AD prior(네이티브에서는 max projection)를 명시해 표시한다. 오른쪽에는 checkbox로 선택한 S0–S15 결과를 방법별 한 행씩 세로로 쌓고, 각 행은 Score / Mask / Overlay를 가로로 표시한다. 오른쪽 영역만 상하 스크롤하며 확대 시 가로 스크롤도 가능하다. 각 chip의 제목 및 상세 정보에 manifest 기준 Lot(rootlot), Wafer, Chip, Equipment, GT, Sample ID를 표시한다. 누락된 값은 N/A로 표시한다. 성공한 방법만 선택 가능하다. 기본 선택은 S0/S1과 첫 번째 사용 가능한 후보이며, 선택은 해당 fold의 모든 chip 및 working/native grid에 동일하게 적용된다. AD ROI 및 추가 prior는 접힌 Additional AD references에서 확인한다. 원본·GT·방법 패널의 확대와 crop은 동일 위치 및 표시 크기를 사용한다.
 
 
 - Paired test chips는 첫 번째 저장 이미지가 있는 chip을 기본으로 펼쳐서 표시한다. `index.html`의 PNG는 실제 `<img src>`에 포함되므로 JavaScript가 비활성화되어도 첫 샘플 및 접기/펼치기 동작을 볼 수 있다(검색/필터/crop은 JavaScript 필요). Fold별 이미지 수, 이미지가 저장된 chip 수, 예상 PNG 누락 수 및 실패/미실행 원인을 화면에 표시한다. 샘플이 없으면 `run_status.json`, fold의 `test/per_image.csv`, `gallery/`, `test/panels/`를 확인한다. 기존 HTML 재생성 시 원본 결과 폴더 전체가 원격에 남아 있어야 한다.
