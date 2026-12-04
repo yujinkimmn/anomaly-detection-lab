@@ -94,11 +94,34 @@ class ReportingDashboardTests(unittest.TestCase):
             linked = (fold / "report.html").read_text(encoding="utf-8")
             shutil.rmtree(out)
             html = moved.read_text(encoding="utf-8")
-            encoded = re.findall(r'data-src="data:image/png;base64,([^"]+)"', html)
+            encoded = re.findall(r'src="data:image/png;base64,([^"]+)"', html)
             self.assertEqual([base64.b64decode(x) for x in encoded], expected)
+            self.assertRegex(html, r'<details class="chip-case"[^>]* open>')
+            self.assertNotRegex(html, r'<details class="chip-case"[^>]* hidden>')
+            self.assertIn("1/1 chips with saved images", html)
+            self.assertNotIn('data-src="', html)
             self.assertEqual(re.findall(r'href="([^"]+)"', html), ["#gallery-pooled"])
-            self.assertIn('data-src="../pooled/gallery/a/original.png"', linked)
-            self.assertIn('data-src="../pooled/S1/test/panels/a.png"', linked)
+            self.assertIn('src="../pooled/gallery/a/original.png"', linked)
+            self.assertIn('src="../pooled/S1/test/panels/a.png"', linked)
+
+    def test_gallery_reports_missing_images_and_prioritizes_first_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            rows = [(sid, {"gt_raw": "abnormal", "pixel_gt_status": "missing"}, [])
+                    for sid in ("a", "b")]
+            folder = out / "pooled/gallery/b"
+            folder.mkdir(parents=True)
+            cv2.imwrite(str(folder / "original.png"), np.zeros((3, 4), dtype=np.uint8))
+            with patch("refinement.reporting.comparison", return_value=(rows, {})):
+                html = gallery(out, "pooled", ["S1"], 1, "")
+            self.assertIn("1/2 chips with saved images", html)
+            self.assertIn("PNG not saved in this run", html)
+            first = re.search(r'<details class="chip-case"[^>]*>', html).group()
+            self.assertIn('data-search="b ', first)
+            self.assertIn(" open>", first)
+            with patch("refinement.reporting.comparison", return_value=([], {})):
+                empty = gallery(out, "pooled", [], 1, "")
+            self.assertIn("No successful methods", empty)
 
     def test_portable_writer_does_not_replace_report_on_missing_png(self):
         with tempfile.TemporaryDirectory() as tmp:
