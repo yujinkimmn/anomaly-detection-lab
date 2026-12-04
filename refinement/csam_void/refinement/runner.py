@@ -21,7 +21,7 @@ from .data import counts, discover, fold_entries, load_rows
 from .features import contrast, fit_scales
 from .io_utils import Blocked, dump, read_csv, read_json, sha, stable, table
 from .methods.classical import Prediction, roi
-from .metrics import detail_metrics, native_prediction
+from .metrics import EVALUATION_CONNECTIVITY, detail_metrics, native_prediction
 from .registry import LEARNED, REGISTRY, SWEEP, methods
 from .reporting import build_report, panel
 from .selection import objective, operating, structures, thresholds
@@ -398,6 +398,7 @@ def evaluate_method(m, parts, cfg, ctx, dest, frozen):
         "selection": "validation only",
         "processing_grid": cfg["dataset"].get("processing_grid", "native"),
         "evaluation_grid": "native",
+        "evaluation_connectivity": EVALUATION_CONNECTIVITY,
         "native_projection": "max score / any mask per native pixel" if cfg["dataset"].get("processing_grid") == "upsampled" else "identity",
         "seed": cfg["seed"],
         "training_mode": getattr(models[ops[primary]["structure"]], "mode", None),
@@ -688,6 +689,7 @@ def execute(cfg, out, log):
             "device": device,
             "jobs": cfg["jobs"],
             "inference_batch": 1,
+            "evaluation_connectivity": EVALUATION_CONNECTIVITY,
             "packages": available,
             "sam_commit": "6fdee8f2727f4506cfbbe553e23b895e27956588",
             "sam_license": "Apache-2.0",
