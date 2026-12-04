@@ -203,23 +203,33 @@ def gallery(out, fold, methods, limit, prefix):
     manifest = out / fold / "manifest.csv"
     meta = {r.get("sample_id", r.get("id")): r for r in read_csv(manifest)} if manifest.is_file() else {}
     content = []
+    image_count = 0
+    chips_with_images = 0
+    missing_count = 0
     for sid, r, cats in rows:
+        before = image_count
         common = Path(fold) / "gallery" / sid
         m = meta.get(sid, {})
         chip = m.get("chip") or sid
         scale = int(m.get("processing_scale") or 1)
         native_available = (out / common / "native/original.png").is_file()
 
-        def img(rel, label, panes=1, method=""):
+        def img(rel, label, panes=1, method="", required=False):
+            nonlocal image_count, missing_count
             if not (out / rel).is_file():
+                if required:
+                    missing_count += 1
+                    return (f'<figure class="missing-image"><figcaption>{escape(label)}</figcaption>'
+                            '<p>PNG not saved in this run.</p></figure>')
                 return ""
+            image_count += 1
             return (f'<figure data-method="{escape(method)}"><figcaption>{escape(label)}</figcaption>'
-                    f'<img loading="lazy" data-panes="{panes}" data-src="{escape(prefix + rel.as_posix())}" '
+                    f'<img loading="lazy" data-panes="{panes}" src="{escape(prefix + rel.as_posix())}" '
                     f'alt="{escape(label)}"></figure>')
 
         def grid(native=False):
             base = common / "native" if native else common
-            common_html = img(base / "original.png", "Original")
+            common_html = img(base / "original.png", "Original", required=True)
             common_html += img(base / "gt.png", "GT") or "<p>GT not annotated</p>"
             for key, label in [
                 ("heatmap", "Original color heatmap"),
@@ -232,16 +242,21 @@ def gallery(out, fold, methods, limit, prefix):
                 has_gt = (out / base / "gt.png").is_file()
                 rel = Path(fold) / method / ("test/native_panels" if native else "test/panels") / (sid + ".png")
                 method_html += img(rel, method + " · score | mask" + (" | TP/FP/FN" if has_gt else ""),
-                                   3 if has_gt else 2, method)
+                                   3 if has_gt else 2, method, required=True)
             return '<div class="common-grid">' + common_html + '</div><div class="method-grid">' + method_html + '</div>'
 
         search = " ".join([sid, chip, r.get("rootlot", ""), r.get("equipment", ""), r["gt_raw"], m.get("wafer", "")])
         native_html = ('<h4>Native evaluation grid (max score / OR mask)</h4>' + grid(True)) if native_available else (
             '<p class="note">Native panels unavailable for this saved run; rerun to generate them.</p>' if scale > 1 else "")
         working_title = 'Native evaluation grid (working = native)' if m.get('processing_scale') == '1' and not native_available else 'Working grid'
+        working_html = grid()
+        available = image_count > before
+        opened = available and chips_with_images == 0
+        chips_with_images += int(available)
         content.append(
             f'<details class="chip-case" data-search="{escape(search)}" data-categories="{escape("|".join(cats))}" '
-            f'data-equipment="{escape(r.get("equipment", ""))}" data-gt="{escape(r["gt_raw"])}" hidden>'
+            f'data-equipment="{escape(r.get("equipment", ""))}" data-gt="{escape(r["gt_raw"])}"'
+            + (" open>" if opened else ">") +
             f'<summary>{escape(chip)} · {escape(sid)} · CSV {escape(r["gt_raw"])} · {escape(", ".join(cats))}</summary>'
             '<div class="case-body"><p class="note">Click any Original to center a synchronized crop. '
             'Crop width is a fraction of the chip, so the same region is shown in both grids.</p>'
@@ -249,11 +264,19 @@ def gallery(out, fold, methods, limit, prefix):
             '<option value=".125">1/8 chip</option><option value=".25">1/4 chip</option>'
             '<option value=".5">1/2 chip</option></select></label>'
             '<button type="button" class="crop-reset">Reset crop</button>'
-            f'<h4>{working_title}</h4>' + grid() + native_html + '</div></details>')
+            f'<h4>{working_title}</h4>' + working_html + native_html + '</div></details>')
     totals = " · ".join(f"{escape(k)} {len(v)}" for k, v in sorted(groups.items()))
+    diagnostic = (f'<p class="gallery-count"><strong>{chips_with_images}/{len(rows)} chips with saved images · '
+                  f'{image_count} PNG images · {missing_count} expected PNGs missing</strong></p>')
+    if not methods:
+        diagnostic += '<p class="missing-image">No successful methods in this fold. See Execution status; no evaluated test panels are available.</p>'
+    elif not rows:
+        diagnostic += '<p class="missing-image">No primary test rows found for successful methods. Check test/per_image.csv and params.json.</p>'
+    elif not image_count:
+        diagnostic += '<p class="missing-image">No saved PNG files found. Regenerate from the original run directory containing gallery/ and test/panels/, or rerun inference.</p>'
     opts = '<option value="">All cases</option>' + "".join(f'<option>{escape(k)}</option>' for k in sorted(groups))
     return (f'<section class="gallery" id="gallery-{escape(fold)}" data-page-size="{max(1, int(limit))}"><h3>{escape(fold)}</h3>'
-            f'<p>{totals}</p><label>Chip / lot / equipment / GT <input class="chip-search" type="search"></label>'
+            + diagnostic + f'<p>{totals}</p><label>Chip / lot / equipment / GT <input class="chip-search" type="search"></label>'
             f'<label>Case type <select class="case-filter">{opts}</select></label>'
             '<button type="button" class="prev-page">Previous</button> <button type="button" class="next-page">Next</button> '
             '<span class="page-info"></span>' + "".join(content) + '</section>')
@@ -281,11 +304,11 @@ def extra_series(out, states):
 def write_portable_report(path, html, out):
     """Embed original PNG bytes, holding only one encoded image at a time.
 
-    Keep data-src for lazy loading and synchronized crop. The index can be
-    moved to any directory or opened offline by itself.
+    Use real img src data URIs, so images render without JavaScript.
+    The index can be moved to any directory or opened offline by itself.
     """
     path, root = Path(path), Path(out).resolve()
-    pattern = re.compile(r'(<img loading="lazy" data-panes="\d+" data-src=")([^"]+)(")')
+    pattern = re.compile(r'(<img loading="lazy" data-panes="\d+" (?:src|data-src)=")([^"]+)(")')
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(
