@@ -225,7 +225,7 @@ def comparison(out, fold, methods):
 # Bound both encoded HTML payload and worst-case decoded RGBA memory.
 PORTABLE_IMAGE_MIB = 24
 PORTABLE_DECODED_MIB = 96
-PORTABLE_MAX_CHIPS = 24
+PORTABLE_MAX_CHIPS = 200
 IMAGE_TAG = re.compile(r'(<img loading="lazy" data-panes="\d+" (?:src|data-src)=")([^"]+)(")')
 
 
@@ -296,6 +296,9 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
     chips_with_images = 0
     missing_count = 0
     omitted = 0
+    omitted_count = Counter()
+    native_only_chips = 0
+    working_fallback_chips = 0
     matched_query = 0
     encoded_used = decoded_used = 0
     for sid, r, cats in rows:
@@ -320,6 +323,7 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
             matched_query += 1
             if len(content) >= portable[2]:
                 omitted += 1
+                omitted_count['chip limit'] += 1
                 continue
         scale = int(m.get("processing_scale") or 1)
         native_available = (out / common / "native/original.png").is_file()
@@ -381,7 +385,21 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
         native_html = ('<h4>Native evaluation grid (max score / OR mask)</h4>' + grid(True)) if native_available else (
             '<p class="note">Native panels unavailable for this saved run; rerun to generate them.</p>' if scale > 1 else "")
         working_title = 'Native evaluation grid (working = native)' if m.get('processing_scale') == '1' and not native_available else 'Working grid'
-        if portable is not None and native_only and native_available:
+        # Do not discard any saved working method when its native counterpart
+        # is absent (old or partial runs).
+        native_complete = native_available and all(
+            not (out / fold / method / "test/panels" / (sid + ".png")).is_file()
+            or (out / fold / method / "test/native_panels" / (sid + ".png")).is_file()
+            for method in methods
+        ) and all(
+            not (out / common / name).is_file() or (out / common / "native" / name).is_file()
+            for name in ("gt.png", "prior.png")
+        ) and (
+            not (out / common / "heatmap.png").is_file()
+            or (out / common / "native/prior.png").is_file()
+        )
+        use_native_only = portable is not None and native_only and native_complete
+        if use_native_only:
             working_title = "Working grid not embedded (native-only export)"
             working_html = '<p class="note">Working-grid PNGs remain in the original run directory.</p>'
         else:
@@ -390,6 +408,7 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
             if image_count == before:
                 missing_count = previous_missing
                 omitted += 1
+                omitted_count['no saved images'] += 1
                 continue
             encoded, decoded = portable_image_cost(working_html + native_html, out)
             if encoded_used + encoded > portable[0] or decoded_used + decoded > portable[1]:
@@ -397,9 +416,15 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
                 image_count = before
                 missing_count = previous_missing
                 omitted += 1
+                if encoded_used + encoded > portable[0]:
+                    omitted_count['encoded budget'] += 1
+                if decoded_used + decoded > portable[1]:
+                    omitted_count['decoded budget'] += 1
                 continue
             encoded_used += encoded
             decoded_used += decoded
+            native_only_chips += int(use_native_only)
+            working_fallback_chips += int(native_only and not use_native_only)
         available = image_count > before
         opened = available and chips_with_images == 0
         chips_with_images += int(available)
@@ -429,7 +454,11 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
                       f'{missing_count} expected PNGs missing among included chips</strong></p>'
                       f'<p>Image payload {encoded_used / 1048576:.1f} MiB; decoded RGBA estimate '
                       f'{decoded_used / 1048576:.1f} MiB. Full-cohort metrics unchanged. Representatives prioritize lost/new detections, normal FP, tiny voids, regression/improvement, merges/splits, FPN and diverse equipment.  '
-                      f'{omitted} matching chips omitted by memory limits or absent images; '
+                      f'{omitted} matching chips omitted by limits or absent images; '
+                      f'limits for this fold: {portable[2]} chips, {portable[0] / 1048576:.1f} MiB encoded, '
+                      f'{portable[1] / 1048576:.1f} MiB decoded. '
+                      f'Native-only: {native_only_chips}; working retained where native is incomplete: {working_fallback_chips}. '
+                      f'Omission reasons (may overlap): {escape(", ".join(f"{k}: {v}" for k, v in sorted(omitted_count.items())) or "none")}. '
                       f'{len(rows) - matched_query} excluded by export search.</p>'
                       '<p class="note">Search below covers embedded chips only. Use the original run folder '
                       'for full linked fold reports, or regenerate a targeted standalone index with --chip.</p>')
@@ -515,7 +544,7 @@ def write_portable_report(path, html, out):
 
 def build_report(out, *, image_budget_mib=PORTABLE_IMAGE_MIB,
                  decoded_budget_mib=PORTABLE_DECODED_MIB, max_image_chips=PORTABLE_MAX_CHIPS,
-                 chip_query="", index_only=False, native_only=False):
+                 chip_query="", index_only=False, native_only=True):
     out = Path(out)
     if image_budget_mib <= 0 or decoded_budget_mib <= 0 or max_image_chips <= 0:
         raise ValueError("portable image budgets and max_image_chips must be positive")
@@ -763,7 +792,12 @@ if __name__ == "__main__":
                    help="Maximum number of embedded chips across folds")
     p.add_argument("--chip", default="", help="Embed only chips matching this sample/chip/lot/wafer/equipment/GT text")
     p.add_argument("--index-only", action="store_true", help="Regenerate only standalone index.html")
-    p.add_argument("--native-only", action="store_true", help="Embed only native grid if saved; otherwise retain working grid")
+    grids = p.add_mutually_exclusive_group()
+    grids.add_argument("--native-only", dest="native_only", action="store_true",
+                       help="Embed native grid where complete (default); retain working grid if incomplete")
+    grids.add_argument("--both-grids", dest="native_only", action="store_false",
+                       help="Embed working and native grids; fewer chips may fit")
+    p.set_defaults(native_only=True)
     args = p.parse_args()
     build_report(args.out, image_budget_mib=args.image_budget_mib,
                  decoded_budget_mib=args.decoded_budget_mib, max_image_chips=args.max_image_chips,
