@@ -13,7 +13,8 @@ import numpy as np
 
 from refinement.io_utils import dump, table
 from refinement.methods.classical import Prediction
-from refinement.reporting import build_report, extra_series, gallery, panel, write_portable_report
+from refinement.reporting import (build_report, extra_series, gallery, panel,
+                                  portable_image_cost, representative_order, write_portable_report)
 
 
 class ReportingDashboardTests(unittest.TestCase):
@@ -98,7 +99,7 @@ class ReportingDashboardTests(unittest.TestCase):
             self.assertEqual([base64.b64decode(x) for x in encoded], expected)
             self.assertRegex(html, r'<details class="chip-case"[^>]* open>')
             self.assertNotRegex(html, r'<details class="chip-case"[^>]* hidden>')
-            self.assertIn("1/1 chips with saved images", html)
+            self.assertIn("Portable gallery: 1/1 test chips included", html)
             self.assertNotIn('data-src="', html)
             self.assertEqual(re.findall(r'href="([^"]+)"', html), ["#gallery-pooled"])
             self.assertIn('src="../pooled/gallery/a/original.png"', linked)
@@ -145,6 +146,51 @@ class ReportingDashboardTests(unittest.TestCase):
             self.assertIn('class="method-grid" tabindex="0"', html)
             self.assertIn('class="reference-extra"', html)
             self.assertIn('AD anomaly map (normalized)', html)
+
+    def test_representative_order_and_portable_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            rows = [(sid, {"gt_raw": "abnormal", "pixel_gt_status": "missing",
+                           "equipment": eq}, cats)
+                    for sid, eq, cats in (("a", "E1", []), ("b", "E1", ["lost"]),
+                                          ("c", "E2", ["new"]), ("d", "E1", ["new"]))]
+            groups = {"lost": {"b"}, "new": {"c", "d"}}
+            self.assertEqual([r[0] for r in representative_order(rows, groups)][:2], ["b", "c"])
+            for sid, _, _ in rows:
+                folder = out / "pooled/gallery" / sid
+                folder.mkdir(parents=True)
+                cv2.imwrite(str(folder / "original.png"), np.zeros((30, 40), dtype=np.uint8))
+            with patch("refinement.reporting.comparison", return_value=(rows, groups)):
+                html = gallery(out, "pooled", ["S1"], 12, "", portable=(10000, 9600, 2))
+                self.assertIn("Portable gallery: 2/4 test chips included", html)
+                self.assertEqual(html.count('class="chip-case"'), 2)
+                self.assertIn('data-search="b ', html)
+                self.assertIn('data-search="c ', html)
+                self.assertLessEqual(portable_image_cost(html, out)[0], 10000)
+                self.assertEqual(portable_image_cost(html, out)[1], 9600)
+                limited = gallery(out, "pooled", ["S1"], 12, "", portable=(10000, 4800, 24))
+                self.assertEqual(limited.count('class="chip-case"'), 1)
+                targeted = gallery(out, "pooled", ["S1"], 12, "",
+                                   portable=(10000, 9600, 2), chip_query="d")
+                self.assertEqual(targeted.count('class="chip-case"'), 1)
+                self.assertIn('data-search="d ', targeted)
+
+    def test_native_only_uses_native_png_when_available(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            rows = [("a", {"gt_raw": "abnormal", "pixel_gt_status": "missing"}, [])]
+            folder = out / "pooled/gallery/a"
+            (folder / "native").mkdir(parents=True)
+            cv2.imwrite(str(folder / "original.png"), np.zeros((120, 160), dtype=np.uint8))
+            cv2.imwrite(str(folder / "native/original.png"), np.zeros((30, 40), dtype=np.uint8))
+            with patch("refinement.reporting.comparison", return_value=(rows, {})):
+                html = gallery(out, "pooled", ["S1"], 12, "",
+                               portable=(10000, 4800, 1), native_only=True)
+            self.assertIn("Portable gallery: 1/1 test chips included", html)
+            self.assertIn("Working grid not embedded", html)
+            self.assertIn('src="pooled/gallery/a/native/original.png"', html)
+            self.assertNotIn('src="pooled/gallery/a/original.png"', html)
+            self.assertEqual(portable_image_cost(html, out)[1], 4800)
 
     def test_portable_writer_does_not_replace_report_on_missing_png(self):
         with tempfile.TemporaryDirectory() as tmp:
