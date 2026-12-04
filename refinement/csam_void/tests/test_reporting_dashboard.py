@@ -146,7 +146,11 @@ class ReportingDashboardTests(unittest.TestCase):
             self.assertIn('value="S15" disabled', html)
             self.assertIn('class="paired-grid"', html)
             self.assertIn('class="common-grid"><h5>Fixed reference</h5>', html)
-            self.assertIn('class="method-grid" tabindex="0"', html)
+            self.assertIn('class="method-grid" style="display:block" tabindex="0"', html)
+            self.assertIn('<table class="method-row-table" aria-label="One method per row"><tbody>', html)
+            self.assertEqual(re.findall(r'<tr class="method-row" data-method="(S\d+)">', html),
+                             ["S0", "S1", "S12"])
+            self.assertEqual(html.count('</td></tr>'), 3)
             self.assertIn('class="reference-extra"', html)
             self.assertIn('AD anomaly map (normalized)', html)
 
