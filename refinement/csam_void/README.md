@@ -456,14 +456,21 @@ S11–S14는 strict deterministic 설정을 유지하고 각 방법 실행 후 �
 - Paired test chips는 첫 번째 저장 이미지가 있는 chip을 기본으로 펼쳐서 표시한다. `index.html`의 PNG는 실제 `<img src>`에 포함되므로 JavaScript가 비활성화되어도 첫 샘플 및 접기/펼치기 동작을 볼 수 있다(검색/필터/crop은 JavaScript 필요). Fold별 이미지 수, 이미지가 저장된 chip 수, 예상 PNG 누락 수 및 실패/미실행 원인을 화면에 표시한다. 샘플이 없으면 `run_status.json`, fold의 `test/per_image.csv`, `gallery/`, `test/panels/`를 확인한다. 기존 HTML 재생성 시 원본 결과 폴더 전체가 원격에 남아 있어야 한다.
 
 
-- 원격 실행 후 로컬 PC에서 확인할 때는 `index.html` 하나만 복사하면 된다. 모든 gallery PNG를 손실 없는 Base64 data URI로 HTML에 포함하며, 그래프/필터/검색/동기화 crop은 외부 파일이나 서버 없이 작동한다. PNG 원본 픽셀은 변경하지 않는다. 원격 run 디렉터리의 기존 CSV/JSON/NPY 및 PNG 파일은 그대로 유지하며, fold별 `report.html`은 상대 경로를 사용하는 원격 상세 리포트다. 단독 index에서는 깨질 수 있는 원시 파일 링크 대신 안내를 표시한다.
-- 모든 test chip의 이미지가 포함되므로 `index.html` 크기는 포함 PNG 합계의 약 1.33배에 HTML 및 수치 데이터 용량을 더한 크기가 될 수 있다. `gallery_limit`는 페이지 크기일 뿐 포함되는 chip 수를 제한하지 않는다. 대규모 실험에서는 파일 크기와 브라우저 메모리를 고려한다. 기존 결과는 원격에서 아래 HTML 재생성 명령을 실행하면 새 형식으로 변환할 수 있으며, 이미 누락된 PNG는 복구하지 못한다.
+- 원격 실행 후에는 단독 `index.html`만 복사한다. 전체 test 지표는 유지하고, 대표 chip만 손실 없는 Base64 PNG로 포함한다. 기본 전역 상한은 24 chip, Base64 이미지 데이터 24 MiB, 예상 decoded RGBA 이미지 96 MiB이며 성공 fold에 균등 배분한다. 세 상한 중 먼저 도달하는 기준에서 제외하므로 포함 chip은 더 적을 수 있다. 브라우저 실제 메모리 사용량은 별도이며 이 값으로 OOM 방지가 보장되지는 않는다.
+- 대표 사례는 기존 검출 유실(lost), 신규 검출(new), 정상 FP, tiny missed/tiny void, regressed/improved, merge/split, 큰 void, FPN alarm/FPN, 정상 clean, mask 없는 abnormal을 우선 고려한다. 장비 다양성을 고려한 결정론적 선택이며 동점은 sample ID 순이다. 일부 유형은 데이터나 예산상 포함되지 않을 수 있다. 임의로 예측 mask를 변경하거나 일부 방법만 생략하지 않는다.
+- `gallery_limit`는 페이지 크기이다. 단독 HTML의 chip 검색은 내장 샘플에 한정한다. 전체 이미지와 지표/CSV/JSON/NPY 파일은 원격 run 폴더에 그대로 남으며 fold별 `report.html`은 상대 경로를 이용해 전체 test chip을 표시한다.
+- 기존 결과에서 경량 단독 HTML만 재생성:
 
+```bash
+(cd refinement/csam_void && python -m refinement.reporting /local/results/refine01 --index-only)
+```
+
+- 더 작은 파일이 필요하면 `--max-image-chips 10 --image-budget-mib 10 --decoded-budget-mib 40`를 추가한다. `--native-only`는 native PNG가 있는 chip에 대해 working grid를 내장하지 않아 해상도를 손상시키지 않고 용량을 줄인다(native PNG가 없는 기존 chip은 working grid 유지). `--chip chip_X199_Y200`는 해당 문자열과 일치하는 chip만 내장한다. 모든 옵션은 시각화 전용이며 평가 기준·수치를 바꾸지 않는다.
 
 - `index.html`에서 fold/split/method/equipment/size/operating point를 선택한다. 기본은 test와 primary point이며, size별 Recall, 장비별 Recall/FP, feature+refine latency, 전체 validation 탐색 후보 및 test의 validation-fixed 운영점, 기록된 학습 loss를 비교한다. Size는 native 기준이며 해당 GT가 없으면 N/A이다. 탐색 산점도는 모든 기록된 후보이지 test threshold sweep이나 보간된 ROC 곡선이 아니다.
 - 크기별/장비별/latency 그래프는 방법을 행, 크기 또는 장비를 열로 표시하는 압축형 비교 매트릭스로 구성한다. 동일 fold의 primary 운영점은 방법별 실제 운영점이 달라도 한 매트릭스에서 비교하며 셀의 tooltip에 실제 operating point를 표시한다. 다른 운영점은 분리한다. 셀 막대는 그래프 내 공통 축을 사용하며 N/A는 0과 구분한다.
 - Native full-chip zoom은 pane당 약 220px를 목표로 1–8배 정수배 자동 확대한다. 수동 1/2/3/4/6/8배 변경도 가능하며 working upsampled grid는 원래 크기를 유지한다. 큰 패널은 내부 스크롤로 확인한다. Crop 및 reset은 기존과 동일하다.
-- Paired test chips에서 chip 파일명, sample ID, rootlot, wafer, equipment 또는 GT label을 검색하거나 improved/regressed/lost/new/normal FP 등 사례 유형을 선택한다. `gallery_limit`는 페이지당 chip 수로 사용되며 전체 test chip을 검색할 수 있다. 이미지는 사례를 열 때 읽는다.
+- Paired test chips에서 chip 파일명, sample ID, rootlot, wafer, equipment 또는 GT label을 검색하거나 improved/regressed/lost/new/normal FP 등 사례 유형을 선택한다. `gallery_limit`는 페이지당 chip 수로 사용된다. 단독 index는 내장 샘플만, 원격 fold report는 전체 test chip을 검색할 수 있다.
 - 공통 원본/GT/prior/ROI와 방법별 score/mask/overlay를 그리드로 배치한다. Original의 관심 위치를 클릭하면 다른 방법 및 격자에서 동일한 상대 위치의 crop을 표시한다. Full chip 또는 Reset crop으로 돌아간다.
 - 확대 격자에서 새로 실행한 경우 `test/native_panels/`와 `gallery/<sample_id>/native/`를 추가 생성한다. Native score는 max, mask/ROI는 OR, 배경 원본은 area 평균으로 환원하며 GT는 native annotation을 사용한다. 기존 run에 이 PNG가 없으면 native panel 미제공을 표시한다. 시각화는 primary test prediction만 사용하며 모델 선택이나 평가 수치는 수정하지 않는다.
 - `--save-maps`와 무관하게 panel PNG를 생성한다. 수치 map의 별도 저장에는 기존처럼 `--save-maps`가 필요하다. HTML은 외부 서버나 CDN 없이 로컬에서 작동한다.
