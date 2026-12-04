@@ -57,13 +57,16 @@ class ReportingDashboardTests(unittest.TestCase):
                 "equipment": "eq1", "pixel_gt_status": "missing"}, ["lost"])
                 for sid in ("a", "b", "c")]
             table(out / "pooled" / "manifest.csv",
-                [{"sample_id": "a", "chip": "chip_<test>.png", "processing_scale": 4}])
+                [{"sample_id": "a", "chip": "chip_<test>.png", "rootlot": "ABCDE", "wafer": "07", "processing_scale": 4}])
             with patch("refinement.reporting.comparison",
                        return_value=(rows, {"lost": {"a", "b", "c"}})):
                 html = gallery(out, "pooled", ["S1"], 1, "")
             self.assertEqual(html.count('class="chip-case"'), 3)
             self.assertIn('data-page-size="1"', html)
             self.assertIn("chip_&lt;test&gt;.png", html)
+            self.assertIn("Lot ABCDE · Wafer 07 · chip_&lt;test&gt;.png", html)
+            self.assertIn("<b>Wafer:</b> 07", html)
+            self.assertIn("Wafer N/A", html)
             self.assertIn("GT not annotated", html)
             self.assertIn("Native panels unavailable", html)
 
