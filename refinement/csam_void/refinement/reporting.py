@@ -4,6 +4,7 @@ import argparse
 import base64
 import json
 import re
+import struct
 import tempfile
 from collections import Counter, defaultdict
 from html import escape, unescape
@@ -195,7 +196,31 @@ def comparison(out, fold, methods):
     ], cases
 
 
-def gallery(out, fold, methods, limit, prefix):
+# Bound both encoded HTML payload and worst-case decoded RGBA memory.
+PORTABLE_IMAGE_MIB = 24
+PORTABLE_DECODED_MIB = 96
+PORTABLE_MAX_CHIPS = 24
+IMAGE_TAG = re.compile(r'(<img loading="lazy" data-panes="\d+" (?:src|data-src)=")([^"]+)(")')
+
+
+def portable_image_cost(html, out):
+    """Count actual referenced PNG bytes and decoded pixels, without decoding."""
+    encoded = decoded = 0
+    for match in IMAGE_TAG.finditer(html):
+        path = out / unescape(match.group(2))
+        size = path.stat().st_size
+        with path.open("rb") as stream:
+            header = stream.read(24)
+        if len(header) != 24 or header[:8] != b"\x89PNG\r\n\x1a\n" or header[12:16] != b"IHDR":
+            raise ValueError(f"invalid PNG header: {path}")
+        w, h = struct.unpack(">II", header[16:24])
+        encoded += 4 * ((size + 2) // 3) + len("data:image/png;base64,")
+        decoded += w * h * 4
+    return encoded, decoded
+
+
+def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query=""):
+
     rows, groups = comparison(out, fold, methods)
     representatives = list(dict.fromkeys(min(ids) for ids in groups.values() if ids))
     rank = {sid: i for i, sid in enumerate(representatives)}
@@ -207,11 +232,23 @@ def gallery(out, fold, methods, limit, prefix):
     image_count = 0
     chips_with_images = 0
     missing_count = 0
+    omitted = 0
+    matched_query = 0
+    encoded_used = decoded_used = 0
     for sid, r, cats in rows:
+        previous_missing = missing_count
         before = image_count
         common = Path(fold) / "gallery" / sid
         m = meta.get(sid, {})
         chip = m.get("chip") or sid
+        search = " ".join([sid, chip, r.get("rootlot", ""), r.get("equipment", ""), r["gt_raw"], m.get("wafer", "")])
+        if portable is not None:
+            if chip_query and chip_query.casefold() not in search.casefold():
+                continue
+            matched_query += 1
+            if len(content) >= portable[2]:
+                omitted += 1
+                continue
         scale = int(m.get("processing_scale") or 1)
         native_available = (out / common / "native/original.png").is_file()
 
@@ -264,11 +301,20 @@ def gallery(out, fold, methods, limit, prefix):
                    '<div class="extra-grid">' + extra_html + '</div></details>' if extra_html else "")
             )
 
-        search = " ".join([sid, chip, r.get("rootlot", ""), r.get("equipment", ""), r["gt_raw"], m.get("wafer", "")])
         native_html = ('<h4>Native evaluation grid (max score / OR mask)</h4>' + grid(True)) if native_available else (
             '<p class="note">Native panels unavailable for this saved run; rerun to generate them.</p>' if scale > 1 else "")
         working_title = 'Native evaluation grid (working = native)' if m.get('processing_scale') == '1' and not native_available else 'Working grid'
         working_html = grid()
+        if portable is not None:
+            encoded, decoded = portable_image_cost(working_html + native_html, out)
+            if encoded_used + encoded > portable[0] or decoded_used + decoded > portable[1]:
+                # Never truncate a chip's method set or degrade image pixels.
+                image_count = before
+                missing_count = previous_missing
+                omitted += 1
+                continue
+            encoded_used += encoded
+            decoded_used += decoded
         available = image_count > before
         opened = available and chips_with_images == 0
         chips_with_images += int(available)
@@ -291,11 +337,23 @@ def gallery(out, fold, methods, limit, prefix):
     totals = " · ".join(f"{escape(k)} {len(v)}" for k, v in sorted(groups.items()))
     diagnostic = (f'<p class="gallery-count"><strong>{chips_with_images}/{len(rows)} chips with saved images · '
                   f'{image_count} PNG images · {missing_count} expected PNGs missing</strong></p>')
+    if portable is not None:
+        diagnostic = (f'<p class="gallery-count"><strong>Portable gallery: {len(content)}/{len(rows)} test chips included '
+                      f'({chips_with_images} with saved images) · {image_count} PNG images · '
+                      f'{missing_count} expected PNGs missing among included chips</strong></p>'
+                      f'<p>Image payload {encoded_used / 1048576:.1f} MiB; decoded RGBA estimate '
+                      f'{decoded_used / 1048576:.1f} MiB. Full-cohort metrics unchanged. '
+                      f'{omitted} matching chips omitted by memory limits; '
+                      f'{len(rows) - matched_query} excluded by export search.</p>'
+                      '<p class="note">Search below covers embedded chips only. Use the original run folder '
+                      'for full linked fold reports, or regenerate a targeted standalone index with --chip.</p>')
+        if omitted and not content:
+            diagnostic += '<p class="missing-image">No complete chip fits this fold’s image budget. Export a targeted chip with a larger budget.</p>'
     if not methods:
         diagnostic += '<p class="missing-image">No successful methods in this fold. See Execution status; no evaluated test panels are available.</p>'
     elif not rows:
         diagnostic += '<p class="missing-image">No primary test rows found for successful methods. Check test/per_image.csv and params.json.</p>'
-    elif not image_count:
+    elif not image_count and not (portable is not None and (omitted or chip_query)):
         diagnostic += '<p class="missing-image">No saved PNG files found. Regenerate from the original run directory containing gallery/ and test/panels/, or rerun inference.</p>'
     opts = '<option value="">All cases</option>' + "".join(f'<option>{escape(k)}</option>' for k in sorted(groups))
     ordered = [f"S{i}" for i in range(16) if f"S{i}" in methods]
@@ -345,7 +403,7 @@ def write_portable_report(path, html, out):
     The index can be moved to any directory or opened offline by itself.
     """
     path, root = Path(path), Path(out).resolve()
-    pattern = re.compile(r'(<img loading="lazy" data-panes="\d+" (?:src|data-src)=")([^"]+)(")')
+    pattern = IMAGE_TAG
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -369,8 +427,12 @@ def write_portable_report(path, html, out):
             tmp.unlink()
 
 
-def build_report(out):
+def build_report(out, *, image_budget_mib=PORTABLE_IMAGE_MIB,
+                 decoded_budget_mib=PORTABLE_DECODED_MIB, max_image_chips=PORTABLE_MAX_CHIPS,
+                 chip_query="", index_only=False):
     out = Path(out)
+    if image_budget_mib <= 0 or decoded_budget_mib <= 0 or max_image_chips <= 0:
+        raise ValueError("portable image budgets and max_image_chips must be positive")
     cfg = read_json(out / "config.json")
     summary = read_json(out / "results.json")
     status = read_json(out / "run_status.json")
@@ -464,11 +526,17 @@ def build_report(out):
                     )
         table(out / fold / "roi_coverage.csv", rois)
     template = (Path(__file__).with_name("report.html")).read_text(encoding="utf-8")
-    for selected in [None, *folds]:
+    for selected in ([None] if index_only else [None, *folds]):
         prefix = "../" if selected else ""
         targets = [selected] if selected else folds
         records = [r for r in all_rows if r["fold"] in targets]
         states = [s for s in status if s["fold"] in targets]
+        # Divide the global portable budget across successful folds, not per report.
+        eligible = [f for f in targets if any(s["fold"] == f and s["status"] == "ok" for s in states)]
+        divisor = max(1, len(eligible))
+        portable = (int(image_budget_mib * 1048576) // divisor,
+                    int(decoded_budget_mib * 1048576) // divisor,
+                    max_image_chips // divisor)
         galleries = "".join(
             gallery(
                 out,
@@ -476,6 +544,8 @@ def build_report(out):
                 [s["method"] for s in states if s["fold"] == f and s["status"] == "ok"],
                 cfg["gallery_limit"],
                 prefix,
+                portable=portable if selected is None else None,
+                chip_query=chip_query if selected is None else "",
             )
             for f in targets
         )
@@ -504,7 +574,7 @@ def build_report(out):
             if (out / file).is_file():
                 links.append(f'<a href="{prefix}{file}">{file}</a>')
         if selected is None:
-            links = ['<span>Standalone report · all gallery PNGs embedded · raw CSV/JSON files remain in the run directory.</span>']
+            links = ['<span>Standalone report · bounded representative image gallery · full-cohort metrics · raw CSV/JSON files remain in the run directory.</span>']
             links.extend(f'<a href="#gallery-{escape(f)}">{escape(f)} gallery</a>' for f in targets)
         paired = []
         for f in targets:
@@ -568,7 +638,7 @@ def build_report(out):
                     + "</li>"
                 )
         if selected is None:
-            artifacts = ["<li>Raw numerical files are retained on the run machine. All dashboard charts and gallery images are included in this HTML.</li>"]
+            artifacts = ["<li>Raw numerical files are retained on the run machine. All dashboard charts are included; gallery images are a memory-bounded subset.</li>"]
         states_html = "".join(
             "<tr>"
             + "".join(
@@ -598,4 +668,15 @@ def build_report(out):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("out", type=Path)
-    build_report(p.parse_args().out)
+    p.add_argument("--image-budget-mib", type=float, default=PORTABLE_IMAGE_MIB,
+                   help="Maximum total Base64 PNG payload for index.html")
+    p.add_argument("--decoded-budget-mib", type=float, default=PORTABLE_DECODED_MIB,
+                   help="Maximum total estimated decoded RGBA bytes (MiB)")
+    p.add_argument("--max-image-chips", type=int, default=PORTABLE_MAX_CHIPS,
+                   help="Maximum number of embedded chips across folds")
+    p.add_argument("--chip", default="", help="Embed only chips matching this sample/chip/lot/wafer/equipment/GT text")
+    p.add_argument("--index-only", action="store_true", help="Regenerate only standalone index.html")
+    args = p.parse_args()
+    build_report(args.out, image_budget_mib=args.image_budget_mib,
+                 decoded_budget_mib=args.decoded_budget_mib, max_image_chips=args.max_image_chips,
+                 chip_query=args.chip, index_only=args.index_only)
