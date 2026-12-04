@@ -359,16 +359,21 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
             for method in sorted(methods, key=lambda method: int(method[1:])):
                 has_gt = (out / base / "gt.png").is_file()
                 rel = Path(fold) / method / ("test/native_panels" if native else "test/panels") / (sid + ".png")
-                method_html += img(rel, method + " · score / mask" + (" / TP-FP-FN" if has_gt else ""),
-                                   3 if has_gt else 2, method, required=True)
+                method_html += (
+                    f'<tr class="method-row" data-method="{escape(method)}"><td>'
+                    + img(rel, method + " · score / mask" + (" / TP-FP-FN" if has_gt else ""),
+                          3 if has_gt else 2, method, required=True)
+                    + '</td></tr>'
+                )
             return (
                 f'<div class="paired-grid" data-grid="{grid_kind}">'
                 '<div class="common-grid"><h5>Fixed reference</h5>' + common_html + '</div>'
-                '<div class="method-side"><div class="method-nav"><strong>Selected methods</strong>'
+                '<div class="method-side"><div class="method-nav"><strong>Selected methods · one per row</strong>'
                 '<button type="button" class="method-prev" aria-label="Scroll methods up">↑</button>'
                 '<button type="button" class="method-next" aria-label="Scroll methods down">↓</button></div>'
-                '<div class="method-grid" tabindex="0" aria-label="Method comparison, one method per row, scroll vertically">'
-                + method_html + '</div><p class="no-methods note" hidden>No methods selected.</p></div></div>'
+                '<div class="method-grid" style="display:block" tabindex="0" aria-label="Method comparison, one method per row, scroll vertically">'
+                '<table class="method-row-table" aria-label="One method per row"><tbody>'
+                + method_html + '</tbody></table></div><p class="no-methods note" hidden>No methods selected.</p></div></div>'
                 + (f'<details class="reference-extra" data-grid="{grid_kind}"><summary>Additional AD references</summary>'
                    '<div class="extra-grid">' + extra_html + '</div></details>' if extra_html else "")
             )
