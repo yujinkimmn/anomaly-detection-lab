@@ -42,8 +42,11 @@ figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;fl
 .method-side{min-width:0;overflow:hidden}
 .method-nav{display:flex;align-items:center;gap:6px;margin-bottom:6px}
 .method-nav strong{margin-right:auto}
-.paired-grid .method-grid{display:flex;flex-direction:column;gap:12px;align-items:flex-start;overflow:auto;max-height:clamp(320px,70vh,900px);margin:0;padding:4px 4px 14px;min-width:0;scrollbar-width:auto;scrollbar-color:#718d94 #e8efee;overscroll-behavior:contain}
-.paired-grid .method-grid figure{flex:0 0 auto;width:max-content;min-width:100%;max-width:none;overflow:visible}
+.paired-grid .method-grid{display:block;overflow:auto;max-height:clamp(320px,70vh,900px);margin:0;padding:4px 4px 14px;min-width:0;scrollbar-width:auto;scrollbar-color:#718d94 #e8efee;overscroll-behavior:contain}
+.method-row-table{display:table;border-collapse:separate;border-spacing:0 12px;width:max-content;min-width:100%;margin:0;background:transparent}
+.method-row-table>tbody{display:table-row-group}.method-row-table>tbody>tr{display:table-row}.method-row-table>tbody>tr>td{display:table-cell;padding:0;border:0;text-align:left;vertical-align:top}
+.paired-grid .method-grid figure{display:block;width:auto;min-width:0;max-width:none;overflow:visible;margin:0}
+.paired-grid .method-grid>figure{margin-bottom:12px}
 .paired-grid .method-grid img,.paired-grid .method-grid canvas,.paired-grid .common-grid img,.paired-grid .common-grid canvas{max-width:none}
 .reference-extra{margin:6px 0}.extra-grid{display:flex;flex-wrap:wrap;gap:10px}.extra-grid figure{background:white;padding:8px;max-width:100%;overflow:auto}.extra-grid img{display:block;image-rendering:pixelated;max-width:100%;height:auto}
 @media(max-width:600px){.paired-grid{grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:6px}.paired-grid>.common-grid{padding:4px}.method-nav strong{font-size:12px}.method-choices label{font-size:12px}}
@@ -64,7 +67,7 @@ figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;fl
 <h2>Execution status</h2><table><thead><tr><th>Fold<th>Method<th>Status<th>Reason</tr></thead><tbody>@@STATUS@@</tbody></table>
 <details><summary>Validation trials and full numerical results</summary><ul>@@ARTIFACTS@@</ul></details>
 <h2>Changes from baseline</h2><div class="scroll"><table><thead><tr><th>Test fold<th>Baseline<th>Method<th>Retained<th>Lost<th>New<th>Missed by both<th>Δ FP components<th>Merges<th>Splits</tr></thead><tbody>@@PAIRED@@</tbody></table></div>
-<h2>Paired test chips</h2><noscript><p>JavaScript is disabled: sample images and expandable chips remain available; interactive filters and crop require JavaScript.</p></noscript><p>Each case compares the same chip across successful methods. Original, GT and the saved AD anomaly map stay on the left; use the method checkboxes and scroll the right-hand comparison vertically (one method per row). Scroll horizontally if a zoomed panel exceeds the available width. Working grid and native evaluation grid are labeled separately. Native panels are available for new upsampled runs; old runs retain their saved working-grid panels. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. Images preserve pixel edges. The synchronized crop does not alter predictions or metrics. Counts below are unique chips per case type across paired comparisons.</p>
+<h2>Paired test chips</h2><p class="note" id="gallery-layout-version">Gallery layout: row-table-v3 · one method per row</p><noscript><p>JavaScript is disabled: sample images and expandable chips remain available; interactive filters and crop require JavaScript.</p></noscript><p>Each case compares the same chip across successful methods. Original, GT and the saved AD anomaly map stay on the left; use the method checkboxes and scroll the right-hand comparison vertically (one method per row). Scroll horizontally if a zoomed panel exceeds the available width. Working grid and native evaluation grid are labeled separately. Native panels are available for new upsampled runs; old runs retain their saved working-grid panels. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. Images preserve pixel edges. The synchronized crop does not alter predictions or metrics. Counts below are unique chips per case type across paired comparisons.</p>
 @@GALLERY@@</main>
 <script id="data" type="application/json">@@ROWS@@</script>
 <script id="extra" type="application/json">@@EXTRA@@</script>
@@ -234,7 +237,7 @@ document.querySelectorAll('.gallery').forEach(g=>{
  function applyMethods(){
   if(!choices.length)return;
   const selected=new Set(choices.filter(c=>c.checked&&!c.disabled).map(c=>c.value));
-  g.querySelectorAll('.method-grid figure[data-method]').forEach(f=>{f.hidden=!selected.has(f.dataset.method)});
+  g.querySelectorAll('.method-grid .method-row[data-method], .method-grid > figure[data-method]').forEach(row=>{row.hidden=!selected.has(row.dataset.method)});
   g.querySelectorAll('.no-methods').forEach(p=>{p.hidden=selected.size!==0});
   g.querySelector('.methods-count').textContent=selected.size+' selected';
   cases.filter(d=>d.open&&!d.hidden).forEach(cropCase);
