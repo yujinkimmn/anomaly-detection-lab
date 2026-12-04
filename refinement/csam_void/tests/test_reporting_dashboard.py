@@ -123,6 +123,29 @@ class ReportingDashboardTests(unittest.TestCase):
                 empty = gallery(out, "pooled", [], 1, "")
             self.assertIn("No successful methods", empty)
 
+    def test_fixed_references_and_method_selection_markup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            rows = [("a", {"gt_raw": "abnormal", "pixel_gt_status": "annotated"}, [])]
+            folder = out / "pooled/gallery/a"
+            folder.mkdir(parents=True)
+            for name in ("original", "gt", "prior", "ad_roi"):
+                cv2.imwrite(str(folder / (name + ".png")), np.zeros((3, 4), dtype=np.uint8))
+            for method in ("S0", "S1", "S12"):
+                panels = out / "pooled" / method / "test/panels"
+                panels.mkdir(parents=True)
+                cv2.imwrite(str(panels / "a.png"), np.zeros((3, 12), dtype=np.uint8))
+            with patch("refinement.reporting.comparison", return_value=(rows, {})):
+                html = gallery(out, "pooled", ["S0", "S1", "S12"], 1, "")
+            self.assertEqual(html.count('class="method-choice"'), 16)
+            self.assertIn('value="S12" checked', html)
+            self.assertIn('value="S15" disabled', html)
+            self.assertIn('class="paired-grid"', html)
+            self.assertIn('class="common-grid"><h5>Fixed reference</h5>', html)
+            self.assertIn('class="method-grid" tabindex="0"', html)
+            self.assertIn('class="reference-extra"', html)
+            self.assertIn('AD anomaly map (normalized)', html)
+
     def test_portable_writer_does_not_replace_report_on_missing_png(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
