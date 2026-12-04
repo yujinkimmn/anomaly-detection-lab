@@ -220,7 +220,7 @@ def gallery(out, fold, methods, limit, prefix):
             if not (out / rel).is_file():
                 if required:
                     missing_count += 1
-                    return (f'<figure class="missing-image"><figcaption>{escape(label)}</figcaption>'
+                    return (f'<figure class="missing-image" data-method="{escape(method)}"><figcaption>{escape(label)}</figcaption>'
                             '<p>PNG not saved in this run.</p></figure>')
                 return ""
             image_count += 1
@@ -230,22 +230,39 @@ def gallery(out, fold, methods, limit, prefix):
 
         def grid(native=False):
             base = common / "native" if native else common
+            grid_kind = "native" if native or (scale == 1 and m.get("processing_scale")) else "working"
             common_html = img(base / "original.png", "Original", required=True)
-            annotated = r.get('pixel_gt_status') in ('annotated', 'confirmed_empty')
-            common_html += img(base / "gt.png", "GT", required=annotated) or "<p>GT not annotated</p>"
-            for key, label in [
-                ("heatmap", "Original color heatmap"),
-                ("prior", "AD prior (max projection)" if native else "AD prior"),
-                ("ad_roi", "AD ROI"),
-            ]:
-                common_html += img(base / (key + ".png"), label)
+            annotated = r.get("pixel_gt_status") in ("annotated", "confirmed_empty")
+            common_html += img(base / "gt.png", "GT", required=annotated) or (
+                '<figure class="missing-image"><figcaption>GT</figcaption><p>GT not annotated</p></figure>')
+            heatmap = (out / base / "heatmap.png").is_file()
+            prior_label = "AD anomaly map (native max projection)" if native else "AD anomaly map (normalized)"
+            if heatmap:
+                common_html += img(base / "heatmap.png", "AD anomaly map (original heatmap)", required=True)
+                extra_html = img(base / "prior.png", "AD prior (normalized)")
+            else:
+                common_html += img(base / "prior.png", prior_label) or (
+                    '<figure class="missing-image"><figcaption>AD anomaly map</figcaption>'
+                    '<p>Saved anomaly map unavailable.</p></figure>')
+                extra_html = ""
+            extra_html += img(base / "ad_roi.png", "AD ROI")
             method_html = ""
             for method in methods:
                 has_gt = (out / base / "gt.png").is_file()
                 rel = Path(fold) / method / ("test/native_panels" if native else "test/panels") / (sid + ".png")
-                method_html += img(rel, method + " · score | mask" + (" | TP/FP/FN" if has_gt else ""),
+                method_html += img(rel, method + " · score / mask" + (" / TP-FP-FN" if has_gt else ""),
                                    3 if has_gt else 2, method, required=True)
-            return '<div class="common-grid">' + common_html + '</div><div class="method-grid">' + method_html + '</div>'
+            return (
+                f'<div class="paired-grid" data-grid="{grid_kind}">'
+                '<div class="common-grid"><h5>Fixed reference</h5>' + common_html + '</div>'
+                '<div class="method-side"><div class="method-nav"><strong>Selected methods</strong>'
+                '<button type="button" class="method-prev" aria-label="Scroll methods left">←</button>'
+                '<button type="button" class="method-next" aria-label="Scroll methods right">→</button></div>'
+                '<div class="method-grid" tabindex="0" aria-label="Method comparison, scroll horizontally">'
+                + method_html + '</div><p class="no-methods note" hidden>No methods selected.</p></div></div>'
+                + (f'<details class="reference-extra" data-grid="{grid_kind}"><summary>Additional AD references</summary>'
+                   '<div class="extra-grid">' + extra_html + '</div></details>' if extra_html else "")
+            )
 
         search = " ".join([sid, chip, r.get("rootlot", ""), r.get("equipment", ""), r["gt_raw"], m.get("wafer", "")])
         native_html = ('<h4>Native evaluation grid (max score / OR mask)</h4>' + grid(True)) if native_available else (
@@ -281,11 +298,25 @@ def gallery(out, fold, methods, limit, prefix):
     elif not image_count:
         diagnostic += '<p class="missing-image">No saved PNG files found. Regenerate from the original run directory containing gallery/ and test/panels/, or rerun inference.</p>'
     opts = '<option value="">All cases</option>' + "".join(f'<option>{escape(k)}</option>' for k in sorted(groups))
+    ordered = [f"S{i}" for i in range(16) if f"S{i}" in methods]
+    defaults = set([m for m in ordered if m in ("S0", "S1")] +
+                   [m for m in ordered if m not in ("S0", "S1")][:1])
+    checks = "".join(
+        f'<label><input type="checkbox" class="method-choice" value="{m}"'
+        + (' checked' if m in defaults else '') + (' disabled' if m not in ordered else '')
+        + f'> {m}' + (' (unavailable)' if m not in ordered else '') + '</label>'
+        for m in (f"S{i}" for i in range(16))
+    )
+    picker = ('<div class="method-picker"><strong>Compare methods (all chips in this fold)</strong>'
+              '<div><button type="button" class="methods-all">All available</button> '
+              '<button type="button" class="methods-none">Clear</button> '
+              '<button type="button" class="methods-baseline">S0 / S1</button> '
+              '<span class="methods-count"></span></div><div class="method-choices">' + checks + '</div></div>')
     return (f'<section class="gallery" id="gallery-{escape(fold)}" data-page-size="{max(1, int(limit))}"><h3>{escape(fold)}</h3>'
             + diagnostic + f'<p>{totals}</p><label>Chip / lot / equipment / GT <input class="chip-search" type="search"></label>'
             f'<label>Case type <select class="case-filter">{opts}</select></label>'
             '<button type="button" class="prev-page">Previous</button> <button type="button" class="next-page">Next</button> '
-            '<span class="page-info"></span>' + "".join(content) + '</section>')
+            '<span class="page-info"></span>' + picker + "".join(content) + '</section>')
 
 
 def extra_series(out, states):
