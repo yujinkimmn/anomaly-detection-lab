@@ -374,6 +374,13 @@ def build_report(out):
     cfg = read_json(out / "config.json")
     summary = read_json(out / "results.json")
     status = read_json(out / "run_status.json")
+    environment = out / "environment.json"
+    recorded_connectivity = read_json(environment).get("evaluation_connectivity") if environment.is_file() else None
+    connectivity_note = (
+        f"{recorded_connectivity}-connectivity (recorded by evaluation)"
+        if recorded_connectivity in (4, 8)
+        else "Not recorded (legacy run; metrics are not recalculated when regenerating HTML)"
+    )
     folds = list(dict.fromkeys(s["fold"] for s in status))
     all_rows = []
     for fold in folds:
@@ -580,6 +587,7 @@ def build_report(out):
             .replace("@@ARTIFACTS@@", "".join(artifacts))
             .replace("@@GALLERY@@", galleries)
             .replace("@@BUDGET@@", str(cfg["search"]["primary_fp"]))
+            .replace("@@EVAL_CONNECTIVITY@@", escape(connectivity_note))
         )
         if selected is None:
             write_portable_report(out / "index.html", html, out)
