@@ -442,7 +442,16 @@ S11–S14는 strict deterministic 설정을 유지하고 각 방법 실행 후 �
 
 기존 run은 소스/config fingerprint 검증 때문에 새 코드로 resume하지 말고, 동일 config에 `--methods S15 --out <새로운_결과_경로>`를 사용한다.
 
+### 평가용 void 연결성
+
+- GT와 Prediction의 native-grid connected components는 4-connectivity(상하좌우)를 사용한다. 대각선 접촉만 있는 픽셀은 별도 객체로 센다. Void Recall, Tiny Recall, 객체 FP/image, 크기별 평가, 객체 매칭/merge/split 및 영역 기반 평가에 적용된다. Pixel Dice/IoU 자체의 계산식은 변경하지 않는다.
+- S0–S15의 mask 생성 로직, ROI, hysteresis, SAM prompt 등 알고리즘 내부 connectivity와 탐색 설정은 변경하지 않는다. 단, validation 운영점 선택에는 새 평가 지표가 사용되므로 새 실험에서 선택되는 파라미터는 달라질 수 있다.
+- 새 run의 `environment.json`, 방법별 `params.json`, HTML에 평가 connectivity를 기록한다. 기존 HTML만 재생성하면 기존 계산 결과를 표시하며 4-connectivity로 재평가하지 않는다. 이전 코드로 생성한 결과와 새 결과는 객체 평가 기준이 다르므로 직접 비교하지 않는다. 새 기준으로 평가할 경우 새 output을 사용한다.
+
 ### 시각화 리포트 사용법
+
+- Paired test chips의 좌측은 Original, GT, 기존 AD anomaly map을 고정한다. 원본 컬러 heatmap이 저장되어 있으면 우선 사용하고 없으면 normalized AD prior(네이티브에서는 max projection)를 명시해 표시한다. 오른쪽에는 checkbox로 선택한 S0–S15 결과만 가로로 배치하며, 가로 scrollbar 또는 좌우 화살표를 사용한다. 성공한 방법만 선택 가능하다. 기본 선택은 S0/S1과 첫 번째 사용 가능한 후보이며, 선택은 해당 fold의 모든 chip 및 working/native grid에 동일하게 적용된다. AD ROI 및 추가 prior는 접힌 Additional AD references에서 확인한다. 원본·GT·방법 패널의 확대와 crop은 동일 위치 및 표시 크기를 사용한다.
+
 
 - Paired test chips는 첫 번째 저장 이미지가 있는 chip을 기본으로 펼쳐서 표시한다. `index.html`의 PNG는 실제 `<img src>`에 포함되므로 JavaScript가 비활성화되어도 첫 샘플 및 접기/펼치기 동작을 볼 수 있다(검색/필터/crop은 JavaScript 필요). Fold별 이미지 수, 이미지가 저장된 chip 수, 예상 PNG 누락 수 및 실패/미실행 원인을 화면에 표시한다. 샘플이 없으면 `run_status.json`, fold의 `test/per_image.csv`, `gallery/`, `test/panels/`를 확인한다. 기존 HTML 재생성 시 원본 결과 폴더 전체가 원격에 남아 있어야 한다.
 
