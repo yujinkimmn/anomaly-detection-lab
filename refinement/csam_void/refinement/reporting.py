@@ -185,6 +185,30 @@ def comparison(out, fold, methods):
     if not methods:
         return [], {}
     first = images[methods[0]]
+    # Include representative absolute outcomes even when S0/S1 is unavailable.
+    for method in methods:
+        for sid, r in images[method].items():
+            for hit, size in components[method][sid].values():
+                if size in ("1", "2-4"):
+                    cases["tiny void"].add(sid)
+                    if not hit:
+                        cases["tiny missed"].add(sid)
+                if size == "26+":
+                    cases["large void"].add(sid)
+                if not hit:
+                    cases["missed void"].add(sid)
+            if r.get("unmatched") and int(r["unmatched"]) > 0:
+                if r.get("label") == "0":
+                    cases["normal FP"].add(sid)
+                if r.get("gt_raw", "").casefold() == "fpn":
+                    cases["FPN alarm"].add(sid)
+            if r.get("gt_raw", "").casefold() == "fpn":
+                cases["FPN"].add(sid)
+            if r.get("label") == "0" and r.get("unmatched") == "0":
+                cases["normal clean"].add(sid)
+            for key in ("merges", "splits"):
+                if r.get(key) and int(r[key]):
+                    cases[key].add(sid)
     for sid, r in first.items():
         if r["label"] == "1" and r["pixel_gt_status"] == "missing":
             cases["unannotated abnormal"].add(sid)
@@ -219,12 +243,49 @@ def portable_image_cost(html, out):
     return encoded, decoded
 
 
+def representative_order(rows, groups):
+    """Deterministic case-type and equipment coverage, not a random first-N."""
+    priorities = ("lost", "new", "normal FP", "tiny missed", "tiny void",
+                  "regressed", "improved", "merges", "splits", "large void",
+                  "missed void", "FPN alarm", "FPN", "normal clean",
+                  "unannotated abnormal")
+    by_id = {row[0]: row for row in rows}
+    # Prefer a distinct representative per type; cover equipment before
+    # repeating the same equipment, then use stable sample ID tie breaking.
+    remaining = set(by_id)
+    used_equipment = Counter()
+    result = []
+    for category in priorities:
+        candidates = remaining.intersection(groups.get(category, ()))
+        if candidates:
+            sid = min(candidates, key=lambda k: (
+                used_equipment[by_id[k][1].get("equipment", "")], k))
+            result.append(by_id[sid])
+            remaining.remove(sid)
+            used_equipment[by_id[sid][1].get("equipment", "")] += 1
+    # Interleave equipment among remaining candidates without quadratic scans.
+    queues = defaultdict(list)
+    for sid in sorted(remaining):
+        queues[by_id[sid][1].get("equipment", "")].append(by_id[sid])
+    for eq, queue in queues.items():
+        queue.reverse()
+    while queues:
+        for eq in sorted(queues, key=lambda k: (used_equipment[k], k)):
+            result.append(queues[eq].pop())
+            used_equipment[eq] += 1
+            if not queues[eq]:
+                del queues[eq]
+    return result
+
+
 def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query=""):
 
     rows, groups = comparison(out, fold, methods)
     representatives = list(dict.fromkeys(min(ids) for ids in groups.values() if ids))
     rank = {sid: i for i, sid in enumerate(representatives)}
     rows.sort(key=lambda item: (rank.get(item[0], len(rank)), item[0]))
+    if portable is not None:
+        rows = representative_order(rows, groups)
     manifest = out / fold / "manifest.csv"
     meta = {r.get("sample_id", r.get("id")): r for r in read_csv(manifest)} if manifest.is_file() else {}
     content = []
@@ -306,6 +367,10 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query=""):
         working_title = 'Native evaluation grid (working = native)' if m.get('processing_scale') == '1' and not native_available else 'Working grid'
         working_html = grid()
         if portable is not None:
+            if image_count == before:
+                missing_count = previous_missing
+                omitted += 1
+                continue
             encoded, decoded = portable_image_cost(working_html + native_html, out)
             if encoded_used + encoded > portable[0] or decoded_used + decoded > portable[1]:
                 # Never truncate a chip's method set or degrade image pixels.
@@ -342,8 +407,8 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query=""):
                       f'({chips_with_images} with saved images) · {image_count} PNG images · '
                       f'{missing_count} expected PNGs missing among included chips</strong></p>'
                       f'<p>Image payload {encoded_used / 1048576:.1f} MiB; decoded RGBA estimate '
-                      f'{decoded_used / 1048576:.1f} MiB. Full-cohort metrics unchanged. '
-                      f'{omitted} matching chips omitted by memory limits; '
+                      f'{decoded_used / 1048576:.1f} MiB. Full-cohort metrics unchanged. Representatives prioritize lost/new detections, normal FP, tiny voids, regression/improvement, merges/splits, FPN and diverse equipment.  '
+                      f'{omitted} matching chips omitted by memory limits or absent images; '
                       f'{len(rows) - matched_query} excluded by export search.</p>'
                       '<p class="note">Search below covers embedded chips only. Use the original run folder '
                       'for full linked fold reports, or regenerate a targeted standalone index with --chip.</p>')
