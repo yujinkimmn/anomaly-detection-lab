@@ -12,6 +12,8 @@ from sklearn.metrics import average_precision_score, roc_auc_score
 from .methods.classical import neighborhood
 
 BINS = ("1", "2-4", "5-9", "10-25", "26+")
+# Evaluation only: do not change connectivity used by individual methods.
+EVALUATION_CONNECTIVITY = 4
 
 
 def size_bin(n):
@@ -23,7 +25,8 @@ def ratio(n, d):
 
 
 def labels(mask):
-    lab, n = ndi.label(mask, neighborhood(8))
+    """Label GT/prediction objects for evaluation, not segmentation generation."""
+    lab, n = ndi.label(mask, neighborhood(EVALUATION_CONNECTIVITY))
     return lab, np.bincount(lab.ravel(), minlength=n + 1)
 
 
