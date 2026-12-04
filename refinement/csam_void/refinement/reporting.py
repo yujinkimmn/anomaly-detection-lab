@@ -203,6 +203,7 @@ def gallery(out, fold, methods, limit, prefix):
     manifest = out / fold / "manifest.csv"
     meta = {r.get("sample_id", r.get("id")): r for r in read_csv(manifest)} if manifest.is_file() else {}
     content = []
+    first_available = None
     image_count = 0
     chips_with_images = 0
     missing_count = 0
@@ -230,7 +231,8 @@ def gallery(out, fold, methods, limit, prefix):
         def grid(native=False):
             base = common / "native" if native else common
             common_html = img(base / "original.png", "Original", required=True)
-            common_html += img(base / "gt.png", "GT") or "<p>GT not annotated</p>"
+            annotated = r.get('pixel_gt_status') in ('annotated', 'confirmed_empty')
+            common_html += img(base / "gt.png", "GT", required=annotated) or "<p>GT not annotated</p>"
             for key, label in [
                 ("heatmap", "Original color heatmap"),
                 ("prior", "AD prior (max projection)" if native else "AD prior"),
@@ -253,6 +255,8 @@ def gallery(out, fold, methods, limit, prefix):
         available = image_count > before
         opened = available and chips_with_images == 0
         chips_with_images += int(available)
+        if opened:
+            first_available = len(content)
         content.append(
             f'<details class="chip-case" data-search="{escape(search)}" data-categories="{escape("|".join(cats))}" '
             f'data-equipment="{escape(r.get("equipment", ""))}" data-gt="{escape(r["gt_raw"])}"'
@@ -265,6 +269,8 @@ def gallery(out, fold, methods, limit, prefix):
             '<option value=".5">1/2 chip</option></select></label>'
             '<button type="button" class="crop-reset">Reset crop</button>'
             f'<h4>{working_title}</h4>' + working_html + native_html + '</div></details>')
+    if first_available is not None and first_available > 0:
+        content.insert(0, content.pop(first_available))
     totals = " · ".join(f"{escape(k)} {len(v)}" for k, v in sorted(groups.items()))
     diagnostic = (f'<p class="gallery-count"><strong>{chips_with_images}/{len(rows)} chips with saved images · '
                   f'{image_count} PNG images · {missing_count} expected PNGs missing</strong></p>')
