@@ -30,6 +30,23 @@ figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;fl
 .chart-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:16px}.chart-box{background:white;padding:12px;border:1px solid #d9e2e2}
 .chart-box svg{width:100%;height:auto}.chart-box h3{font-size:1rem}.chart-box p{font-size:.85rem}
 @media(max-width:600px){body{padding:.7rem}.method-grid,.chart-grid{grid-template-columns:1fr}}
+.method-picker{padding:12px;margin:12px 0;background:#e8efee;border:1px solid #c6d4d5;border-radius:6px}
+.method-choices{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px}
+.method-choices label{display:inline-flex;align-items:center;gap:4px;margin:0;white-space:nowrap;font-size:13px}
+.method-choices label:has(input:disabled){opacity:.55}
+.paired-grid{display:grid;grid-template-columns:minmax(0,clamp(145px,28%,355px)) minmax(0,1fr);gap:12px;align-items:start;margin:12px 0}
+.paired-grid>.common-grid{display:flex;flex-direction:column;gap:8px;margin:0;padding:8px;background:#e0e9e8;border:1px solid #b5c8c8;min-width:0}
+.paired-grid h5{margin:0 0 2px;font-size:14px}
+.paired-grid .common-grid figure{padding:6px;overflow:auto}
+.paired-grid figcaption{font-size:13px;font-weight:600;white-space:normal;margin-bottom:4px}
+.method-side{min-width:0;overflow:hidden}
+.method-nav{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+.method-nav strong{margin-right:auto}
+.paired-grid .method-grid{display:flex;gap:12px;align-items:flex-start;overflow-x:auto;overflow-y:hidden;margin:0;padding:4px 4px 14px;scroll-snap-type:x proximity;min-width:0;scrollbar-width:auto;scrollbar-color:#718d94 #e8efee}
+.paired-grid .method-grid figure{flex:0 0 auto;min-width:140px;max-width:none;overflow:visible;scroll-snap-align:start}
+.paired-grid .method-grid img,.paired-grid .method-grid canvas,.paired-grid .common-grid img,.paired-grid .common-grid canvas{max-width:none}
+.reference-extra{margin:6px 0}.extra-grid{display:flex;flex-wrap:wrap;gap:10px}.extra-grid figure{background:white;padding:8px;max-width:100%;overflow:auto}.extra-grid img{display:block;image-rendering:pixelated;max-width:100%;height:auto}
+@media(max-width:600px){.paired-grid{grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:6px}.paired-grid>.common-grid{padding:4px}.method-nav strong{font-size:12px}.method-choices label{font-size:12px}}
 </style><main><h1>CSAM void segmentation refinement</h1><nav>@@LINKS@@</nav>
 <h2>Comparison</h2><p>Training uses train rootlots. Operating points are selected on validation, then frozen for test. The primary budget is @@BUDGET@@ unmatched components per pixel-evaluated image. Selection prioritizes 1–4 px recall, overall void recall, Dice, then lower FP. With no tiny GT it uses overall recall. Reusing validation for calibration and tuning can overfit.</p>
 <div id="filters"></div><p class="note">Size filters restrict GT count, void recall and ROI coverage. Other columns describe the whole cohort. Deltas use each baseline’s primary point on the same split. N/A indicates an undefined or unmeasured quantity.</p>
@@ -46,7 +63,7 @@ figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;fl
 <h2>Execution status</h2><table><thead><tr><th>Fold<th>Method<th>Status<th>Reason</tr></thead><tbody>@@STATUS@@</tbody></table>
 <details><summary>Validation trials and full numerical results</summary><ul>@@ARTIFACTS@@</ul></details>
 <h2>Changes from baseline</h2><div class="scroll"><table><thead><tr><th>Test fold<th>Baseline<th>Method<th>Retained<th>Lost<th>New<th>Missed by both<th>Δ FP components<th>Merges<th>Splits</tr></thead><tbody>@@PAIRED@@</tbody></table></div>
-<h2>Paired test chips</h2><noscript><p>JavaScript is disabled: sample images and expandable chips remain available; interactive filters and crop require JavaScript.</p></noscript><p>Each case compares the same chip across successful methods. Working grid and native evaluation grid are labeled separately. Native panels are available for new upsampled runs; old runs retain their saved working-grid panels. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. Images preserve pixel edges. The synchronized crop does not alter predictions or metrics. Counts below are unique chips per case type across paired comparisons.</p>
+<h2>Paired test chips</h2><noscript><p>JavaScript is disabled: sample images and expandable chips remain available; interactive filters and crop require JavaScript.</p></noscript><p>Each case compares the same chip across successful methods. Original, GT and the saved AD anomaly map stay on the left; use the method checkboxes and scroll the right-hand comparison independently. Working grid and native evaluation grid are labeled separately. Native panels are available for new upsampled runs; old runs retain their saved working-grid panels. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. Images preserve pixel edges. The synchronized crop does not alter predictions or metrics. Counts below are unique chips per case type across paired comparisons.</p>
 @@GALLERY@@</main>
 <script id="data" type="application/json">@@ROWS@@</script>
 <script id="extra" type="application/json">@@EXTRA@@</script>
@@ -176,6 +193,8 @@ function renderExtra(){
  if(!groups.size)empty(root);
 }
 function isNativeImage(im){
+ const grid=im.closest('[data-grid]');
+ if(grid)return grid.dataset.grid==='native';
  let section=im.closest('.common-grid,.method-grid');
  while(section&&section.tagName!=='H4')section=section.previousElementSibling;
  return !!section?.textContent.startsWith('Native evaluation grid')||/(?:\/native\/|\/native_panels\/)/.test(im.dataset.src||'');
@@ -183,7 +202,9 @@ function isNativeImage(im){
 function fullImageZoom(im,d){
  const panes=Number(im.dataset.panes)||1,w=im.naturalWidth/panes;
  const setting=d.querySelector('.native-zoom')?.value||'auto';
- const factor=isNativeImage(im)?(setting==='auto'?Math.max(1,Math.min(8,Math.ceil(220/w))):Number(setting)):1;
+ const ref=im.closest('.paired-grid')?.querySelector('.common-grid');
+ const target=ref&&ref.clientWidth>0?Math.max(50,ref.clientWidth-36):220;
+ const factor=isNativeImage(im)?(setting==='auto'?Math.max(1,Math.min(8,Math.floor(target/w))):Number(setting)):Math.min(1,target/w);
  im.style.width=(im.naturalWidth*factor)+'px';
  im.style.height=(im.naturalHeight*factor)+'px';
 }
@@ -197,7 +218,9 @@ function cropCase(d){
   const panes=Number(im.dataset.panes),w=im.naturalWidth/panes,h=im.naturalHeight;
   const cw=Math.max(1,Math.round(w*fraction)),ch=Math.max(1,Math.round(h*fraction));
   const x=Math.max(0,Math.min(w-cw,Math.round(center[0]*w-cw/2))),y=Math.max(0,Math.min(h-ch,Math.round(center[1]*h-ch/2)));
-  const zoom=Math.max(1,Math.min(16,Math.floor(240/(cw*panes))));canvas.width=cw*panes*zoom;canvas.height=ch*zoom;
+  const ref=im.closest('.paired-grid')?.querySelector('.common-grid');
+  const target=ref&&ref.clientWidth>0?Math.max(50,ref.clientWidth-36):220;
+  const zoom=Math.max(1,Math.min(16,Math.floor(target/cw)));canvas.width=cw*panes*zoom;canvas.height=ch*zoom;
   const ctx=canvas.getContext('2d');ctx.imageSmoothingEnabled=false;
   for(let k=0;k<panes;k++)ctx.drawImage(im,k*w+x,y,cw,ch,k*cw*zoom,0,cw*zoom,ch*zoom);
   canvas.hidden=false;im.hidden=true;
@@ -206,6 +229,28 @@ function cropCase(d){
 document.querySelectorAll('.gallery').forEach(g=>{
  const cases=[...g.querySelectorAll('.chip-case')],pageSize=Number(g.dataset.pageSize);let page=0;
  const search=g.querySelector('.chip-search'),kind=g.querySelector('.case-filter');
+ const choices=[...g.querySelectorAll('.method-choice')];
+ function applyMethods(){
+  if(!choices.length)return;
+  const selected=new Set(choices.filter(c=>c.checked&&!c.disabled).map(c=>c.value));
+  g.querySelectorAll('.method-grid figure[data-method]').forEach(f=>{f.hidden=!selected.has(f.dataset.method)});
+  g.querySelectorAll('.no-methods').forEach(p=>{p.hidden=selected.size!==0});
+  g.querySelector('.methods-count').textContent=selected.size+' selected';
+  cases.filter(d=>d.open&&!d.hidden).forEach(cropCase);
+ }
+ if(choices.length){
+  choices.forEach(c=>c.addEventListener('change',applyMethods));
+  function choose(predicate){choices.forEach(c=>{c.checked=!c.disabled&&predicate(c.value)});applyMethods()}
+  g.querySelector('.methods-all').onclick=()=>choose(()=>true);
+  g.querySelector('.methods-none').onclick=()=>choose(()=>false);
+  g.querySelector('.methods-baseline').onclick=()=>choose(m=>m==='S0'||m==='S1');
+  applyMethods();
+ }
+ g.querySelectorAll('.method-side').forEach(side=>{
+  const strip=side.querySelector('.method-grid');
+  side.querySelector('.method-prev').onclick=()=>strip.scrollBy({left:-Math.max(100,strip.clientWidth*.85),behavior:'smooth'});
+  side.querySelector('.method-next').onclick=()=>strip.scrollBy({left:Math.max(100,strip.clientWidth*.85),behavior:'smooth'});
+ });
  function refresh(){
   const q=search.value.trim().toLowerCase(),category=kind.value;
   const matches=cases.filter(d=>(!q||d.dataset.search.toLowerCase().includes(q))&&(!category||d.dataset.categories.split('|').includes(category)));
@@ -237,5 +282,6 @@ document.querySelectorAll('.gallery').forEach(g=>{
   d.querySelectorAll('img[alt="Original"]').forEach(im=>im.onclick=e=>{const r=im.getBoundingClientRect();d.cropCenter=[(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];if(d.querySelector('.crop-width').value==='0')d.querySelector('.crop-width').value='.125';cropCase(d)});
  });refresh();
 });
+window.addEventListener('resize',()=>document.querySelectorAll('.chip-case[open]:not([hidden])').forEach(cropCase));
 render();
 </script></html>
