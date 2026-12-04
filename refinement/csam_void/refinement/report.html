@@ -42,11 +42,12 @@ figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;fl
 .method-side{min-width:0;overflow:hidden}
 .method-nav{display:flex;align-items:center;gap:6px;margin-bottom:6px}
 .method-nav strong{margin-right:auto}
-.paired-grid .method-grid{display:flex;gap:12px;align-items:flex-start;overflow-x:auto;overflow-y:hidden;margin:0;padding:4px 4px 14px;scroll-snap-type:x proximity;min-width:0;scrollbar-width:auto;scrollbar-color:#718d94 #e8efee}
-.paired-grid .method-grid figure{flex:0 0 auto;min-width:140px;max-width:none;overflow:visible;scroll-snap-align:start}
+.paired-grid .method-grid{display:flex;flex-direction:column;gap:12px;align-items:flex-start;overflow:auto;max-height:clamp(320px,70vh,900px);margin:0;padding:4px 4px 14px;min-width:0;scrollbar-width:auto;scrollbar-color:#718d94 #e8efee;overscroll-behavior:contain}
+.paired-grid .method-grid figure{flex:0 0 auto;width:max-content;min-width:100%;max-width:none;overflow:visible}
 .paired-grid .method-grid img,.paired-grid .method-grid canvas,.paired-grid .common-grid img,.paired-grid .common-grid canvas{max-width:none}
 .reference-extra{margin:6px 0}.extra-grid{display:flex;flex-wrap:wrap;gap:10px}.extra-grid figure{background:white;padding:8px;max-width:100%;overflow:auto}.extra-grid img{display:block;image-rendering:pixelated;max-width:100%;height:auto}
 @media(max-width:600px){.paired-grid{grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:6px}.paired-grid>.common-grid{padding:4px}.method-nav strong{font-size:12px}.method-choices label{font-size:12px}}
+.chip-meta{display:flex;flex-wrap:wrap;gap:6px 16px;padding:8px 12px;margin:0 0 8px;background:white;border:1px solid #c6d4d5;border-radius:4px;font-size:13px}.chip-meta span{overflow-wrap:anywhere}.chip-meta b{color:#365561}
 </style><main><h1>CSAM void segmentation refinement</h1><nav>@@LINKS@@</nav>
 <h2>Comparison</h2><p class="note">Evaluation object connectivity: <strong>@@EVAL_CONNECTIVITY@@</strong>. Segmentation-method connectivity settings are independent.</p><p>Training uses train rootlots. Operating points are selected on validation, then frozen for test. The primary budget is @@BUDGET@@ unmatched components per pixel-evaluated image. Selection prioritizes 1–4 px recall, overall void recall, Dice, then lower FP. With no tiny GT it uses overall recall. Reusing validation for calibration and tuning can overfit.</p>
 <div id="filters"></div><p class="note">Size filters restrict GT count, void recall and ROI coverage. Other columns describe the whole cohort. Deltas use each baseline’s primary point on the same split. N/A indicates an undefined or unmeasured quantity.</p>
@@ -63,7 +64,7 @@ figure{margin:0}figcaption{white-space:nowrap}.charts{display:flex;gap:1.5rem;fl
 <h2>Execution status</h2><table><thead><tr><th>Fold<th>Method<th>Status<th>Reason</tr></thead><tbody>@@STATUS@@</tbody></table>
 <details><summary>Validation trials and full numerical results</summary><ul>@@ARTIFACTS@@</ul></details>
 <h2>Changes from baseline</h2><div class="scroll"><table><thead><tr><th>Test fold<th>Baseline<th>Method<th>Retained<th>Lost<th>New<th>Missed by both<th>Δ FP components<th>Merges<th>Splits</tr></thead><tbody>@@PAIRED@@</tbody></table></div>
-<h2>Paired test chips</h2><noscript><p>JavaScript is disabled: sample images and expandable chips remain available; interactive filters and crop require JavaScript.</p></noscript><p>Each case compares the same chip across successful methods. Original, GT and the saved AD anomaly map stay on the left; use the method checkboxes and scroll the right-hand comparison independently. Working grid and native evaluation grid are labeled separately. Native panels are available for new upsampled runs; old runs retain their saved working-grid panels. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. Images preserve pixel edges. The synchronized crop does not alter predictions or metrics. Counts below are unique chips per case type across paired comparisons.</p>
+<h2>Paired test chips</h2><noscript><p>JavaScript is disabled: sample images and expandable chips remain available; interactive filters and crop require JavaScript.</p></noscript><p>Each case compares the same chip across successful methods. Original, GT and the saved AD anomaly map stay on the left; use the method checkboxes and scroll the right-hand comparison vertically (one method per row). Scroll horizontally if a zoomed panel exceeds the available width. Working grid and native evaluation grid are labeled separately. Native panels are available for new upsampled runs; old runs retain their saved working-grid panels. Green = TP, red = FP, blue = FN. Scores use viridis from 0 to 1 (S3 local Z from 0 to 5). Relative heatmap ranks have unknown cross-image scale. Images preserve pixel edges. The synchronized crop does not alter predictions or metrics. Counts below are unique chips per case type across paired comparisons.</p>
 @@GALLERY@@</main>
 <script id="data" type="application/json">@@ROWS@@</script>
 <script id="extra" type="application/json">@@EXTRA@@</script>
@@ -248,8 +249,8 @@ document.querySelectorAll('.gallery').forEach(g=>{
  }
  g.querySelectorAll('.method-side').forEach(side=>{
   const strip=side.querySelector('.method-grid');
-  side.querySelector('.method-prev').onclick=()=>strip.scrollBy({left:-Math.max(100,strip.clientWidth*.85),behavior:'smooth'});
-  side.querySelector('.method-next').onclick=()=>strip.scrollBy({left:Math.max(100,strip.clientWidth*.85),behavior:'smooth'});
+  side.querySelector('.method-prev').onclick=()=>strip.scrollBy({top:-Math.max(100,strip.clientHeight*.85),behavior:'smooth'});
+  side.querySelector('.method-next').onclick=()=>strip.scrollBy({top:Math.max(100,strip.clientHeight*.85),behavior:'smooth'});
  });
  function refresh(){
   const q=search.value.trim().toLowerCase(),category=kind.value;
