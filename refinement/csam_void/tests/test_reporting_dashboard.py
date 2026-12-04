@@ -199,6 +199,28 @@ class ReportingDashboardTests(unittest.TestCase):
             self.assertNotIn('src="pooled/gallery/a/original.png"', html)
             self.assertEqual(portable_image_cost(html, out)[1], 4800)
 
+    def test_native_only_retains_working_when_method_native_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            rows = [("a", {"gt_raw": "abnormal", "pixel_gt_status": "missing"}, [])]
+            folder = out / "pooled/gallery/a"
+            (folder / "native").mkdir(parents=True)
+            cv2.imwrite(str(folder / "original.png"), np.zeros((12, 16), dtype=np.uint8))
+            cv2.imwrite(str(folder / "native/original.png"), np.zeros((3, 4), dtype=np.uint8))
+            panels = out / "pooled/S1/test/panels"
+            panels.mkdir(parents=True)
+            cv2.imwrite(str(panels / "a.png"), np.zeros((12, 32), dtype=np.uint8))
+            with patch("refinement.reporting.comparison", return_value=(rows, {})):
+                html = gallery(out, "pooled", ["S1"], 12, "",
+                               portable=(10000, 10000, 200), native_only=True)
+                self.assertIn('src="pooled/S1/test/panels/a.png"', html)
+                self.assertIn("working retained where native is incomplete: 1", html)
+                self.assertNotIn("Working grid not embedded", html)
+                too_small = gallery(out, "pooled", ["S1"], 12, "",
+                                    portable=(10000, 1, 200), native_only=True)
+                self.assertIn("decoded budget: 1", too_small)
+                self.assertIn("Portable gallery: 0/1 test chips included", too_small)
+
     def test_portable_writer_does_not_replace_report_on_missing_png(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
