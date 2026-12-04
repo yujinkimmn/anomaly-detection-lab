@@ -304,7 +304,16 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
         common = Path(fold) / "gallery" / sid
         m = meta.get(sid, {})
         chip = m.get("chip") or sid
-        search = " ".join([sid, chip, r.get("rootlot", ""), r.get("equipment", ""), r["gt_raw"], m.get("wafer", "")])
+        lot = m.get("rootlot") or r.get("rootlot") or ""
+        wafer = m.get("wafer") or r.get("wafer") or ""
+        equipment = m.get("equipment") or r.get("equipment") or ""
+        search = " ".join([sid, chip, lot, wafer, equipment, r["gt_raw"]])
+        identity = f"Lot {lot or 'N/A'} · Wafer {wafer or 'N/A'} · {chip}"
+        metadata = "".join(
+            f'<span><b>{escape(key)}:</b> {escape(str(value or "N/A"))}</span>'
+            for key, value in (("Lot", lot), ("Wafer", wafer), ("Chip", chip),
+                               ("Equipment", equipment), ("GT", r["gt_raw"]), ("Sample ID", sid))
+        )
         if portable is not None:
             if chip_query and chip_query.casefold() not in search.casefold():
                 continue
@@ -347,7 +356,7 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
                 extra_html = ""
             extra_html += img(base / "ad_roi.png", "AD ROI")
             method_html = ""
-            for method in methods:
+            for method in sorted(methods, key=lambda method: int(method[1:])):
                 has_gt = (out / base / "gt.png").is_file()
                 rel = Path(fold) / method / ("test/native_panels" if native else "test/panels") / (sid + ".png")
                 method_html += img(rel, method + " · score / mask" + (" / TP-FP-FN" if has_gt else ""),
@@ -356,9 +365,9 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
                 f'<div class="paired-grid" data-grid="{grid_kind}">'
                 '<div class="common-grid"><h5>Fixed reference</h5>' + common_html + '</div>'
                 '<div class="method-side"><div class="method-nav"><strong>Selected methods</strong>'
-                '<button type="button" class="method-prev" aria-label="Scroll methods left">←</button>'
-                '<button type="button" class="method-next" aria-label="Scroll methods right">→</button></div>'
-                '<div class="method-grid" tabindex="0" aria-label="Method comparison, scroll horizontally">'
+                '<button type="button" class="method-prev" aria-label="Scroll methods up">↑</button>'
+                '<button type="button" class="method-next" aria-label="Scroll methods down">↓</button></div>'
+                '<div class="method-grid" tabindex="0" aria-label="Method comparison, one method per row, scroll vertically">'
                 + method_html + '</div><p class="no-methods note" hidden>No methods selected.</p></div></div>'
                 + (f'<details class="reference-extra" data-grid="{grid_kind}"><summary>Additional AD references</summary>'
                    '<div class="extra-grid">' + extra_html + '</div></details>' if extra_html else "")
@@ -395,8 +404,9 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
             f'<details class="chip-case" data-search="{escape(search)}" data-categories="{escape("|".join(cats))}" '
             f'data-equipment="{escape(r.get("equipment", ""))}" data-gt="{escape(r["gt_raw"])}"'
             + (" open>" if opened else ">") +
-            f'<summary>{escape(chip)} · {escape(sid)} · CSV {escape(r["gt_raw"])} · {escape(", ".join(cats))}</summary>'
-            '<div class="case-body"><p class="note">Click any Original to center a synchronized crop. '
+            f'<summary>{escape(identity)} · CSV {escape(r["gt_raw"])} · {escape(", ".join(cats))}</summary>'
+            f'<div class="case-body"><div class="chip-meta">{metadata}</div>'
+            '<p class="note">Click any Original to center a synchronized crop. '
             'Crop width is a fraction of the chip, so the same region is shown in both grids.</p>'
             '<label>Crop width <select class="crop-width"><option value="0">Full chip</option>'
             '<option value=".125">1/8 chip</option><option value=".25">1/4 chip</option>'
@@ -442,7 +452,7 @@ def gallery(out, fold, methods, limit, prefix, *, portable=None, chip_query="", 
               '<button type="button" class="methods-baseline">S0 / S1</button> '
               '<span class="methods-count"></span></div><div class="method-choices">' + checks + '</div></div>')
     return (f'<section class="gallery" id="gallery-{escape(fold)}" data-page-size="{max(1, int(limit))}"><h3>{escape(fold)}</h3>'
-            + diagnostic + f'<p>{totals}</p><label>Chip / lot / equipment / GT <input class="chip-search" type="search"></label>'
+            + diagnostic + f'<p>{totals}</p><label>Chip / lot / wafer / equipment / GT <input class="chip-search" type="search"></label>'
             f'<label>Case type <select class="case-filter">{opts}</select></label>'
             '<button type="button" class="prev-page">Previous</button> <button type="button" class="next-page">Next</button> '
             '<span class="page-info"></span>' + picker + "".join(content) + '</section>')
